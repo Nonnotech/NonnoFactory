@@ -14,17 +14,43 @@ import (
 
 	"github.com/Nonnotech/NonnoFactory/internal/app"
 	"github.com/Nonnotech/NonnoFactory/internal/evidence"
+	"github.com/Nonnotech/NonnoFactory/internal/factory"
 	"github.com/Nonnotech/NonnoFactory/internal/mcp"
 )
 
 const usage = `nonnofactory - review-ready changes with evidence you can verify yourself
 
 Usage:
-  nonnofactory doctor                 check that this machine can run the demo
-  nonnofactory demo [--out DIR]       run the built-in fixture: red test, change, green test, evidence
-  nonnofactory verify BUNDLE [--trusted-key ID] [--replay]
-                                      check an evidence bundle offline; --replay re-runs the checks
-  nonnofactory mcp                    serve the same operations over MCP (stdio)
+  nonnofactory doctor
+      Check that this machine can run the demo.
+
+  nonnofactory demo [--out DIR] [--isolation process|container]
+      Run the built-in fixture: red test, change, green test, evidence.
+
+  nonnofactory attest --base REV --candidate REV [--repo DIR] [--policy FILE]
+                      [--title TEXT] [--out DIR] [--isolation process|container]
+      Produce evidence about a commit in your repository: run the policy
+      checks on the base and on the candidate and hold the difference to the
+      policy scope. Policy comes from --policy, or from nonnofactory.json as
+      of the base commit. It is never read from the candidate.
+
+  nonnofactory verify BUNDLE [--trusted-key ID] [--require-isolation KIND]
+                      [--replay [--repo DIR] [--policy FILE] [--isolation KIND]]
+      Check an evidence bundle offline. --replay rebuilds the candidate from
+      your own trusted copy and re-runs the checks.
+
+  nonnofactory inspect BUNDLE
+      Print the statement of a bundle. Verifies nothing.
+
+  nonnofactory runs
+      List recorded runs and their status, including interrupted ones.
+
+  nonnofactory key
+      Print the id of this machine's signing key, to be pinned by verifiers.
+
+  nonnofactory mcp
+      Serve doctor, demo and verify over MCP (stdio).
+
   nonnofactory version
 
 Exit status: 0 success, 1 failed check or verification, 2 usage error.
@@ -56,6 +82,15 @@ func flagsFirst(args []string, takesValue map[string]bool) []string {
 	return append(flags, rest...)
 }
 
+func report(stdout io.Writer, res *factory.Result, extra string) int {
+	fmt.Fprintf(stdout, "\nevidence  %s\nverify    nonnofactory verify \"%s\" --trusted-key %s --replay%s\n",
+		res.BundleDir, res.BundleDir, res.KeyID, extra)
+	if res.Manifest.Verdict != evidence.VerdictVerified {
+		return 1
+	}
+	return 0
+}
+
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -64,6 +99,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fail := func(err error) int {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
 
 	switch cmd {
 	case "help", "-h", "--help":
@@ -71,44 +110,86 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 0
 
 	case "version", "--version":
-		fmt.Fprintf(stdout, "nonnofactory %s (evidence schema %s)\n", app.Version, evidence.Schema)
+		fmt.Fprintf(stdout, "nonnofactory %s\nevidence predicate %s\n", app.Version, evidence.PredicateType)
 		return 0
 
 	case "doctor":
-		if !app.Doctor(stdout) {
+		if !app.Doctor(ctx, stdout) {
 			return 1
 		}
+		return 0
+
+	case "runs":
+		if err := app.Runs(stdout); err != nil {
+			return fail(err)
+		}
+		return 0
+
+	case "key":
+		id, err := app.KeyID()
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stdout, id)
 		return 0
 
 	case "demo":
 		out := fs.String("out", "", "directory for evidence bundles (default .nonnofactory/evidence)")
-		if err := fs.Parse(args); err != nil {
+		iso := fs.String("isolation", "process", "process or container")
+		if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 			return 2
 		}
 		fmt.Fprintln(stdout, "DEMO: built-in fixture with a deterministic adapter. The checks are real; the fix is recorded data.")
-		res, err := app.Demo(ctx, *out, stdout)
+		res, err := app.Demo(ctx, *out, *iso, stdout)
 		if err != nil {
-			fmt.Fprintln(stderr, "error:", err)
-			return 1
+			return fail(err)
 		}
-		fmt.Fprintf(stdout, "\nevidence  %s\nverify    nonnofactory verify \"%s\" --trusted-key %s --replay\n",
-			res.BundleDir, res.BundleDir, res.KeyID)
-		if res.Manifest.Verdict != evidence.VerdictVerified {
-			return 1
+		return report(stdout, res, "")
+
+	case "attest":
+		var r app.AttestRequest
+		fs.StringVar(&r.Repo, "repo", ".", "path of the local Git repository")
+		fs.StringVar(&r.Base, "base", "", "revision of the reviewed base (required)")
+		fs.StringVar(&r.Candidate, "candidate", "", "revision of the change under review (required)")
+		fs.StringVar(&r.PolicyFile, "policy", "", "trusted policy file (default: nonnofactory.json as of the base commit)")
+		fs.StringVar(&r.Title, "title", "", "task title (default: subject of the candidate commit)")
+		fs.StringVar(&r.OutDir, "out", "", "directory for evidence bundles (default .nonnofactory/evidence)")
+		fs.StringVar(&r.Isolation, "isolation", "process", "process or container")
+		if err := fs.Parse(args); err != nil {
+			return 2
 		}
-		return 0
+		if fs.NArg() != 0 || r.Base == "" || r.Candidate == "" {
+			fmt.Fprintln(stderr, "usage: nonnofactory attest --base REV --candidate REV [--repo DIR] [--policy FILE]")
+			return 2
+		}
+		res, err := app.Attest(ctx, r, stdout)
+		if err != nil {
+			return fail(err)
+		}
+		extra := " --repo \"" + r.Repo + "\""
+		if r.PolicyFile != "" {
+			extra += " --policy \"" + r.PolicyFile + "\""
+		}
+		return report(stdout, res, extra)
 
 	case "verify":
-		trusted := fs.String("trusted-key", "", "key id the bundle must be signed with")
-		replay := fs.Bool("replay", false, "rebuild the candidate and re-run the checks")
-		if err := fs.Parse(flagsFirst(args, map[string]bool{"trusted-key": true})); err != nil {
+		var r app.VerifyRequest
+		fs.StringVar(&r.TrustedKey, "trusted-key", "", "key id the bundle must be signed with")
+		fs.StringVar(&r.RequireIsolation, "require-isolation", "", "reject evidence whose checks ran with another isolation")
+		fs.BoolVar(&r.Replay, "replay", false, "rebuild the candidate and re-run the checks")
+		fs.StringVar(&r.Repo, "repo", "", "with --replay: your clone of the repository")
+		fs.StringVar(&r.PolicyFile, "policy", "", "with --replay: the trusted policy file, if one was used")
+		fs.StringVar(&r.Isolation, "isolation", "process", "with --replay: process or container")
+		values := map[string]bool{"trusted-key": true, "require-isolation": true, "repo": true, "policy": true, "isolation": true}
+		if err := fs.Parse(flagsFirst(args, values)); err != nil {
 			return 2
 		}
 		if fs.NArg() != 1 {
 			fmt.Fprintln(stderr, "usage: nonnofactory verify BUNDLE [--trusted-key ID] [--replay]")
 			return 2
 		}
-		rep, err := app.Verify(ctx, fs.Arg(0), *trusted, *replay, stdout)
+		r.Bundle = fs.Arg(0)
+		rep, err := app.Verify(ctx, r, stdout)
 		if err != nil {
 			fmt.Fprintln(stderr, "REJECTED:", err)
 			return 1
@@ -118,10 +199,22 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 
+	case "inspect":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: nonnofactory inspect BUNDLE")
+			return 2
+		}
+		b, err := evidence.Inspect(args[0])
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stderr, "UNVERIFIED: this prints the statement without checking it. Use `verify`.")
+		stdout.Write(b)
+		return 0
+
 	case "mcp":
 		if err := mcp.Serve(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
-			fmt.Fprintln(stderr, "error:", err)
-			return 1
+			return fail(err)
 		}
 		return 0
 	}

@@ -1,5 +1,6 @@
 // Package evidence writes, signs and verifies evidence bundles as specified
-// in docs/spec/evidence-v0.md.
+// in docs/spec/evidence-v0.md: an in-toto Statement carried in a DSSE
+// envelope, next to the artifacts it describes.
 package evidence
 
 import (
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -22,12 +24,18 @@ import (
 	"github.com/Nonnotech/NonnoFactory/internal/workspace"
 )
 
-// Schema is the identifier of the bundle format this package implements.
-const Schema = "nonnofactory.evidence/v0"
-
 const (
-	manifestName = "manifest.json"
-	sigName      = "manifest.sig"
+	// StatementType is the in-toto Statement version used.
+	StatementType = "https://in-toto.io/Statement/v1"
+	// PredicateType identifies the NonnoFactory evidence predicate.
+	PredicateType = "https://github.com/Nonnotech/NonnoFactory/blob/main/docs/spec/evidence-v0.md"
+	// PayloadType is the DSSE payload type of an in-toto Statement.
+	PayloadType = "application/vnd.in-toto+json"
+	// TreeDigestAlg names the canonical tree digest in a subject digest set.
+	TreeDigestAlg = "nonnofactoryTreeV0"
+
+	EnvelopeName  = "attestation.dsse.json"
+	PublicKeyName = "public-key.json"
 
 	VerdictVerified = "verified"
 	VerdictFailed   = "failed"
@@ -37,7 +45,24 @@ const (
 
 	PhaseBase      = "base"
 	PhaseCandidate = "candidate"
+
+	IsolationProcess   = "process"
+	IsolationContainer = "container"
 )
+
+// ResourceDescriptor is the in-toto way of naming a thing by digest.
+type ResourceDescriptor struct {
+	Name   string            `json:"name"`
+	Digest map[string]string `json:"digest"`
+}
+
+// Statement is an in-toto v1 Statement with the evidence predicate.
+type Statement struct {
+	Type          string               `json:"_type"`
+	Subject       []ResourceDescriptor `json:"subject"`
+	PredicateType string               `json:"predicateType"`
+	Predicate     Manifest             `json:"predicate"`
+}
 
 type Tool struct {
 	Name    string `json:"name"`
@@ -50,10 +75,10 @@ type Task struct {
 }
 
 type Source struct {
-	Kind      string `json:"kind"`
+	Kind      string `json:"kind"` // fixture | git
 	ID        string `json:"id"`
 	BaseTree  string `json:"base_tree"`
-	GitCommit string `json:"git_commit"`
+	GitCommit string `json:"git_commit,omitempty"`
 }
 
 type Change struct {
@@ -63,8 +88,9 @@ type Change struct {
 }
 
 type Candidate struct {
-	Tree    string   `json:"tree"`
-	Changes []Change `json:"changes"`
+	Tree      string   `json:"tree"`
+	GitCommit string   `json:"git_commit,omitempty"`
+	Changes   []Change `json:"changes"`
 }
 
 type CheckResult struct {
@@ -86,40 +112,45 @@ type Environment struct {
 	OS        string `json:"os"`
 	Arch      string `json:"arch"`
 	Runtime   string `json:"runtime"`
-	Isolation string `json:"isolation"`
+	Isolation string `json:"isolation"` // process | container
 }
 
-type Artifact struct {
-	Path   string `json:"path"`
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
-}
-
-// Manifest is the signed statement of a bundle.
+// Manifest is the evidence predicate.
 type Manifest struct {
-	Schema          string        `json:"schema"`
-	RunID           string        `json:"run_id"`
-	CreatedAt       string        `json:"created_at"`
-	Tool            Tool          `json:"tool"`
-	EvidenceClass   string        `json:"evidence_class"`
-	Task            Task          `json:"task"`
-	Source          Source        `json:"source"`
-	Adapter         adapter.Info  `json:"adapter"`
-	Policy          policy.Policy `json:"policy"`
-	Candidate       Candidate     `json:"candidate"`
-	Checks          []CheckResult `json:"checks"`
-	RegressionProof bool          `json:"regression_proof"`
-	Environment     Environment   `json:"environment"`
-	Verdict         string        `json:"verdict"`
-	Artifacts       []Artifact    `json:"artifacts"`
+	RunID           string               `json:"run_id"`
+	CreatedAt       string               `json:"created_at"`
+	Tool            Tool                 `json:"tool"`
+	EvidenceClass   string               `json:"evidence_class"`
+	Task            Task                 `json:"task"`
+	Source          Source               `json:"source"`
+	Adapter         adapter.Info         `json:"adapter"`
+	Policy          policy.Policy        `json:"policy"`
+	Candidate       Candidate            `json:"candidate"`
+	Checks          []CheckResult        `json:"checks"`
+	RegressionProof bool                 `json:"regression_proof"`
+	Environment     Environment          `json:"environment"`
+	Verdict         string               `json:"verdict"`
+	Artifacts       []ResourceDescriptor `json:"artifacts"`
 }
 
-type signature struct {
+type envelope struct {
+	PayloadType string         `json:"payloadType"`
+	Payload     string         `json:"payload"`
+	Signatures  []envSignature `json:"signatures"`
+}
+
+type envSignature struct {
+	KeyID string `json:"keyid"`
+	Sig   string `json:"sig"`
+}
+
+type publicKey struct {
 	Alg       string `json:"alg"`
 	KeyID     string `json:"key_id"`
 	PublicKey string `json:"public_key"`
-	Signature string `json:"signature"`
 }
+
+func hexOf(digest string) string { return strings.TrimPrefix(digest, "sha256:") }
 
 // KeyID returns the identifier of a public key.
 func KeyID(pub ed25519.PublicKey) string {
@@ -151,64 +182,103 @@ func LoadOrCreateKey(path string) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
+// pae is the DSSE pre-authentication encoding: what is actually signed.
+func pae(payloadType string, payload []byte) []byte {
+	return append([]byte(fmt.Sprintf("DSSEv1 %d %s %d ", len(payloadType), payloadType, len(payload))), payload...)
+}
+
+// subjects derives what the statement is about from the predicate: the
+// candidate tree (and commit, when there is one) and each post-image.
+func subjects(m *Manifest) []ResourceDescriptor {
+	cand := ResourceDescriptor{Name: "candidate", Digest: map[string]string{TreeDigestAlg: hexOf(m.Candidate.Tree)}}
+	if m.Candidate.GitCommit != "" {
+		cand.Digest["gitCommit"] = m.Candidate.GitCommit
+	}
+	out := []ResourceDescriptor{cand}
+	for _, c := range m.Candidate.Changes {
+		if c.Status != "deleted" {
+			out = append(out, ResourceDescriptor{Name: c.Path, Digest: map[string]string{"sha256": hexOf(c.SHA256)}})
+		}
+	}
+	return out
+}
+
 // Write creates the bundle directory dir, which must not exist, from the
 // manifest and the given artifact files. It fills in m.Artifacts and signs.
+// The bundle appears atomically: an interrupted write leaves no bundle.
 func Write(dir string, m *Manifest, files map[string][]byte, key ed25519.PrivateKey) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	tmp := dir + ".partial"
+	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}
+	if err := os.Mkdir(tmp, 0o755); err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
 	m.Artifacts = m.Artifacts[:0]
 	for p, b := range files {
 		if err := policy.ValidRelPath(p); err != nil {
 			return err
 		}
-		target := filepath.Join(dir, filepath.FromSlash(p))
+		target := filepath.Join(tmp, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(target, b, 0o644); err != nil {
 			return err
 		}
-		m.Artifacts = append(m.Artifacts, Artifact{Path: p, SHA256: workspace.HashBytes(b), Size: int64(len(b))})
+		m.Artifacts = append(m.Artifacts, ResourceDescriptor{
+			Name: p, Digest: map[string]string{"sha256": hexOf(workspace.HashBytes(b))},
+		})
 	}
-	sort.Slice(m.Artifacts, func(i, j int) bool { return m.Artifacts[i].Path < m.Artifacts[j].Path })
-	raw, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
+	sort.Slice(m.Artifacts, func(i, j int) bool { return m.Artifacts[i].Name < m.Artifacts[j].Name })
+	if err := Seal(tmp, m, key); err != nil {
 		return err
 	}
-	raw = append(raw, '\n')
-	if err := os.WriteFile(filepath.Join(dir, manifestName), raw, 0o644); err != nil {
-		return err
-	}
-	return Sign(dir, key)
+	return os.Rename(tmp, dir)
 }
 
-// Sign writes manifest.sig for the manifest currently in dir.
-func Sign(dir string, key ed25519.PrivateKey) error {
-	raw, err := os.ReadFile(filepath.Join(dir, manifestName))
+// Seal writes the signed envelope and the public key hint for m into dir.
+func Seal(dir string, m *Manifest, key ed25519.PrivateKey) error {
+	payload, err := json.Marshal(Statement{
+		Type: StatementType, Subject: subjects(m), PredicateType: PredicateType, Predicate: *m,
+	})
 	if err != nil {
 		return err
 	}
 	pub := key.Public().(ed25519.PublicKey)
-	sig, err := json.MarshalIndent(signature{
-		Alg:       "ed25519",
-		KeyID:     KeyID(pub),
-		PublicKey: base64.StdEncoding.EncodeToString(pub),
-		Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(key, raw)),
+	env, err := json.MarshalIndent(envelope{
+		PayloadType: PayloadType,
+		Payload:     base64.StdEncoding.EncodeToString(payload),
+		Signatures: []envSignature{{
+			KeyID: KeyID(pub),
+			Sig:   base64.StdEncoding.EncodeToString(ed25519.Sign(key, pae(PayloadType, payload))),
+		}},
 	}, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, sigName), append(sig, '\n'), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, EnvelopeName), append(env, '\n'), 0o644); err != nil {
+		return err
+	}
+	pk, err := json.MarshalIndent(publicKey{
+		Alg: "ed25519", KeyID: KeyID(pub), PublicKey: base64.StdEncoding.EncodeToString(pub),
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, PublicKeyName), append(pk, '\n'), 0o644)
 }
 
 // Options controls verification.
 type Options struct {
 	// TrustedKey, when set, is the key id the bundle must be signed with.
 	TrustedKey string
+	// RequireIsolation, when set, is the isolation the checks must have run in.
+	RequireIsolation string
 }
 
 // Report is the result of a successful verification.
@@ -218,63 +288,114 @@ type Report struct {
 	SignerPinned bool // false: integrity only, origin not established
 }
 
-// Verify checks a bundle offline against every rule in section 5 of the
+func readEnvelope(dir string) (payload []byte, env envelope, err error) {
+	raw, err := os.ReadFile(filepath.Join(dir, EnvelopeName))
+	if err != nil {
+		return nil, env, fmt.Errorf("read envelope: %w", err)
+	}
+	if err := strictJSON(raw, &env); err != nil {
+		return nil, env, fmt.Errorf("envelope: %w", err)
+	}
+	if env.PayloadType != PayloadType {
+		return nil, env, fmt.Errorf("unsupported payload type %q", env.PayloadType)
+	}
+	payload, err = base64.StdEncoding.DecodeString(env.Payload)
+	if err != nil {
+		return nil, env, errors.New("envelope: malformed payload")
+	}
+	return payload, env, nil
+}
+
+// Inspect returns the statement of a bundle as indented JSON without
+// verifying anything.
+func Inspect(dir string) ([]byte, error) {
+	payload, _, err := readEnvelope(dir)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, payload, "", "  "); err != nil {
+		return nil, err
+	}
+	return append(buf.Bytes(), '\n'), nil
+}
+
+// Verify checks a bundle offline against every rule in section 6 of the
 // specification. It runs nothing.
 func Verify(dir string, opts Options) (*Report, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, manifestName))
+	payload, env, err := readEnvelope(dir)
 	if err != nil {
-		return nil, fmt.Errorf("read manifest: %w", err)
+		return nil, err
 	}
-	sigRaw, err := os.ReadFile(filepath.Join(dir, sigName))
+	pkRaw, err := os.ReadFile(filepath.Join(dir, PublicKeyName))
 	if err != nil {
-		return nil, fmt.Errorf("read signature: %w", err)
+		return nil, fmt.Errorf("read public key: %w", err)
 	}
-	var sig signature
-	if err := strictJSON(sigRaw, &sig); err != nil {
-		return nil, fmt.Errorf("signature file: %w", err)
+	var pk publicKey
+	if err := strictJSON(pkRaw, &pk); err != nil {
+		return nil, fmt.Errorf("public key file: %w", err)
 	}
-	if sig.Alg != "ed25519" {
-		return nil, fmt.Errorf("unsupported signature algorithm %q", sig.Alg)
+	if pk.Alg != "ed25519" {
+		return nil, fmt.Errorf("unsupported signature algorithm %q", pk.Alg)
 	}
-	pub, err := base64.StdEncoding.DecodeString(sig.PublicKey)
+	pub, err := base64.StdEncoding.DecodeString(pk.PublicKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return nil, errors.New("signature file: malformed public key")
-	}
-	sigBytes, err := base64.StdEncoding.DecodeString(sig.Signature)
-	if err != nil {
-		return nil, errors.New("signature file: malformed signature")
+		return nil, errors.New("public key file: malformed public key")
 	}
 	keyID := KeyID(pub)
-	if sig.KeyID != keyID {
-		return nil, errors.New("signature file: key_id does not match public_key")
-	}
-	if !ed25519.Verify(pub, raw, sigBytes) {
-		return nil, errors.New("signature does not match manifest.json")
+	if pk.KeyID != keyID {
+		return nil, errors.New("public key file: key_id does not match public_key")
 	}
 	if opts.TrustedKey != "" && opts.TrustedKey != keyID {
 		return nil, fmt.Errorf("signed by %s, expected trusted key %s", keyID, opts.TrustedKey)
 	}
+	signed := false
+	for _, s := range env.Signatures {
+		sig, err := base64.StdEncoding.DecodeString(s.Sig)
+		if s.KeyID == keyID && err == nil && ed25519.Verify(pub, pae(env.PayloadType, payload), sig) {
+			signed = true
+		}
+	}
+	if !signed {
+		return nil, errors.New("signature does not match the statement")
+	}
 
-	var m Manifest
-	if err := strictJSON(raw, &m); err != nil {
-		return nil, fmt.Errorf("manifest: %w", err)
+	var st Statement
+	if err := strictJSON(payload, &st); err != nil {
+		return nil, fmt.Errorf("statement: %w", err)
 	}
-	if m.Schema != Schema {
-		return nil, fmt.Errorf("unknown schema %q", m.Schema)
+	if st.Type != StatementType {
+		return nil, fmt.Errorf("unknown statement type %q", st.Type)
 	}
-	if err := verifyArtifacts(dir, &m); err != nil {
+	if st.PredicateType != PredicateType {
+		return nil, fmt.Errorf("unknown predicate type %q", st.PredicateType)
+	}
+	m := &st.Predicate
+	if !reflect.DeepEqual(st.Subject, subjects(m)) {
+		return nil, errors.New("statement subject does not match the candidate in the predicate")
+	}
+	if err := verifyArtifacts(dir, m); err != nil {
 		return nil, err
 	}
-	if err := verifyClaims(&m); err != nil {
+	if err := verifyClaims(m); err != nil {
 		return nil, err
 	}
-	return &Report{Manifest: &m, KeyID: keyID, SignerPinned: opts.TrustedKey != ""}, nil
+	if opts.RequireIsolation != "" && m.Environment.Isolation != opts.RequireIsolation {
+		return nil, fmt.Errorf("checks ran with %q isolation, %q is required", m.Environment.Isolation, opts.RequireIsolation)
+	}
+	return &Report{Manifest: m, KeyID: keyID, SignerPinned: opts.TrustedKey != ""}, nil
 }
 
 func strictJSON(b []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if dec.More() {
+		return errors.New("trailing data")
+	}
+	return nil
 }
 
 func verifyArtifacts(dir string, m *Manifest) error {
@@ -282,35 +403,28 @@ func verifyArtifacts(dir string, m *Manifest) error {
 	if err != nil {
 		return err
 	}
-	delete(onDisk, manifestName)
-	delete(onDisk, sigName)
+	delete(onDisk, EnvelopeName)
+	delete(onDisk, PublicKeyName)
 	seen := map[string]bool{}
 	for _, a := range m.Artifacts {
-		if err := policy.ValidRelPath(a.Path); err != nil {
+		if err := policy.ValidRelPath(a.Name); err != nil {
 			return fmt.Errorf("artifact: %w", err)
 		}
-		if seen[a.Path] {
-			return fmt.Errorf("artifact %s is listed twice", a.Path)
+		if seen[a.Name] {
+			return fmt.Errorf("artifact %s is listed twice", a.Name)
 		}
-		seen[a.Path] = true
-		got, ok := onDisk[a.Path]
+		seen[a.Name] = true
+		got, ok := onDisk[a.Name]
 		if !ok {
-			return fmt.Errorf("artifact %s is missing", a.Path)
+			return fmt.Errorf("artifact %s is missing", a.Name)
 		}
-		if got != a.SHA256 {
-			return fmt.Errorf("artifact %s does not match its digest", a.Path)
-		}
-		st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(a.Path)))
-		if err != nil {
-			return err
-		}
-		if st.Size() != a.Size {
-			return fmt.Errorf("artifact %s does not match its size", a.Path)
+		if want, ok := a.Digest["sha256"]; !ok || hexOf(got) != want {
+			return fmt.Errorf("artifact %s does not match its digest", a.Name)
 		}
 	}
 	for p := range onDisk {
 		if !seen[p] {
-			return fmt.Errorf("file %s is not listed in the manifest", p)
+			return fmt.Errorf("file %s is not listed in the statement", p)
 		}
 	}
 	return nil
@@ -328,13 +442,37 @@ func equalArgv(a, b []string) bool {
 	return true
 }
 
+var commitChars = "0123456789abcdef"
+
+func validCommit(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	return strings.Trim(s, commitChars) == ""
+}
+
 func verifyClaims(m *Manifest) error {
+	if err := m.Policy.Validate(); err != nil {
+		return fmt.Errorf("policy: %w", err)
+	}
 	if m.Policy.Digest != m.Policy.ComputeDigest() {
 		return errors.New("policy digest does not match policy contents")
 	}
+	switch m.Source.Kind {
+	case "fixture":
+		if m.Source.GitCommit != "" || m.Candidate.GitCommit != "" {
+			return errors.New("a fixture source cannot name git commits")
+		}
+	case "git":
+		if !validCommit(m.Source.GitCommit) || !validCommit(m.Candidate.GitCommit) {
+			return errors.New("a git source must name full base and candidate commit ids")
+		}
+	default:
+		return fmt.Errorf("unknown source kind %q", m.Source.Kind)
+	}
 	artifacts := map[string]string{}
 	for _, a := range m.Artifacts {
-		artifacts[a.Path] = a.SHA256
+		artifacts[a.Name] = a.Digest["sha256"]
 	}
 	for _, c := range m.Candidate.Changes {
 		if err := m.Policy.PathAllowed(c.Path); err != nil {
@@ -342,7 +480,7 @@ func verifyClaims(m *Manifest) error {
 		}
 		switch c.Status {
 		case "added", "modified":
-			if got, ok := artifacts["files/"+c.Path]; !ok || got != c.SHA256 {
+			if got, ok := artifacts["files/"+c.Path]; !ok || got != hexOf(c.SHA256) {
 				return fmt.Errorf("post-image of %s is missing or does not match", c.Path)
 			}
 		case "deleted":
@@ -358,6 +496,9 @@ func verifyClaims(m *Manifest) error {
 	}
 	if m.EvidenceClass != ClassFixture && m.EvidenceClass != ClassLive {
 		return fmt.Errorf("unknown evidence class %q", m.EvidenceClass)
+	}
+	if iso := m.Environment.Isolation; iso != IsolationProcess && iso != IsolationContainer {
+		return fmt.Errorf("unknown isolation %q", iso)
 	}
 	recorded := map[string]bool{}
 	for _, c := range m.Checks {
@@ -376,9 +517,6 @@ func verifyClaims(m *Manifest) error {
 
 	switch m.Verdict {
 	case VerdictVerified:
-		if len(m.Policy.Checks) == 0 {
-			return errors.New("verified with an empty expected check set")
-		}
 		for _, want := range m.Policy.Checks {
 			if err := hasPassingCheck(m, want); err != nil {
 				return err

@@ -23,8 +23,14 @@ func TestExitCodes(t *testing.T) {
 	if code, _, _ := cli(t, "nope"); code != 2 {
 		t.Errorf("unknown command: code %d", code)
 	}
-	if code, out, _ := cli(t, "version"); code != 0 || !strings.Contains(out, "nonnofactory.evidence/v0") {
+	if code, out, _ := cli(t, "version"); code != 0 || !strings.Contains(out, "evidence-v0.md") {
 		t.Errorf("version: code %d, out %q", code, out)
+	}
+	if code, _, _ := cli(t, "attest", "--base", "x"); code != 2 {
+		t.Errorf("attest without a candidate: code %d", code)
+	}
+	if code, out, _ := cli(t, "key"); code != 0 || !strings.HasPrefix(out, "sha256:") {
+		t.Errorf("key: code %d, out %q", code, out)
 	}
 	if code, _, _ := cli(t, "verify"); code != 2 {
 		t.Errorf("verify without a bundle: code %d", code)

@@ -1,5 +1,5 @@
 // Package app holds the operations shared by the CLI and the MCP server, so
-// that both expose exactly the same behaviour and authority.
+// that both expose the same behaviour.
 package app
 
 import (
@@ -11,16 +11,25 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/Nonnotech/NonnoFactory/internal/evidence"
 	"github.com/Nonnotech/NonnoFactory/internal/factory"
 	"github.com/Nonnotech/NonnoFactory/internal/fixture"
+	"github.com/Nonnotech/NonnoFactory/internal/runlog"
 	"github.com/Nonnotech/NonnoFactory/internal/workspace"
 )
 
 // Version is set at build time with -ldflags "-X …/internal/app.Version=…".
-var Version = "0.0.1-dev"
+// A binary installed with `go install …@version` reports that version.
+var Version = func() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return strings.TrimPrefix(info.Main.Version, "v")
+	}
+	return "0.0.1-dev"
+}()
 
 // DemoFixture is the fixture used by the demo.
 const DemoFixture = "slugify"
@@ -46,8 +55,18 @@ func signingKey() (ed25519.PrivateKey, error) {
 	return evidence.LoadOrCreateKey(filepath.Join(dir, "keys", "signing.key"))
 }
 
+// KeyID returns the id of this machine's signing key, creating the key on
+// first use. It is what another party pins with --trusted-key.
+func KeyID() (string, error) {
+	key, err := signingKey()
+	if err != nil {
+		return "", err
+	}
+	return evidence.KeyID(key.Public().(ed25519.PublicKey)), nil
+}
+
 // Doctor checks the environment and reports whether the demo can run.
-func Doctor(w io.Writer) bool {
+func Doctor(ctx context.Context, w io.Writer) bool {
 	ok := true
 	line := func(good, required bool, name, detail string) {
 		mark := "ok  "
@@ -64,16 +83,24 @@ func Doctor(w io.Writer) bool {
 
 	if path, err := exec.LookPath("go"); err != nil {
 		line(false, true, "go toolchain", "not found on PATH; the demo fixture runs `go test` (https://go.dev/dl/)")
-	} else if out, err := exec.Command(path, "version").Output(); err != nil {
+	} else if out, err := exec.CommandContext(ctx, path, "version").Output(); err != nil {
 		line(false, true, "go toolchain", "found but `go version` failed: "+err.Error())
 	} else {
 		line(true, true, "go toolchain", strings.TrimSpace(string(out)))
 	}
 
 	if _, err := exec.LookPath("git"); err != nil {
-		line(false, false, "git", "not found; not needed for the demo")
+		line(false, false, "git", "not found; needed for `attest`, not for the demo")
 	} else {
 		line(true, false, "git", "found")
+	}
+
+	if path, err := exec.LookPath("docker"); err != nil {
+		line(false, false, "docker", "not found; container isolation is unavailable")
+	} else if out, err := exec.CommandContext(ctx, path, "version", "--format", "{{.Server.Version}}").Output(); err != nil {
+		line(false, false, "docker", "found but the daemon does not answer; container isolation is unavailable")
+	} else {
+		line(true, false, "docker", "server "+strings.TrimSpace(string(out))+"; container isolation is available")
 	}
 
 	if dir, err := os.MkdirTemp("", "nonnofactory-doctor-"); err != nil {
@@ -89,55 +116,135 @@ func Doctor(w io.Writer) bool {
 		line(tree == fx.BaseTree, true, "fixture pin", fmt.Sprintf("%s %s", DemoFixture, tree))
 	}
 
-	if dir, err := StateDir(); err != nil {
-		line(false, true, "state dir", err.Error())
+	if id, err := KeyID(); err != nil {
+		line(false, true, "signing key", err.Error())
 	} else {
-		line(true, true, "state dir", dir)
+		line(true, true, "signing key", id)
 	}
-	fmt.Fprintf(w, "[note] isolation      %s: checks run in a temporary copy, not in a sandbox\n", factory.Isolation)
 	return ok
 }
 
-// Demo runs the fixture flow and writes a bundle under outDir.
-func Demo(ctx context.Context, outDir string, w io.Writer) (*factory.Result, error) {
-	fx, err := fixture.Get(DemoFixture)
-	if err != nil {
-		return nil, err
-	}
+func common(outDir, isolation string, w io.Writer) (factory.Common, error) {
 	key, err := signingKey()
 	if err != nil {
-		return nil, err
+		return factory.Common{}, err
 	}
 	if outDir == "" {
 		outDir = filepath.Join(".nonnofactory", "evidence")
 	}
-	outDir, err = filepath.Abs(outDir)
+	if outDir, err = filepath.Abs(outDir); err != nil {
+		return factory.Common{}, err
+	}
+	journal, err := Journal()
+	if err != nil {
+		return factory.Common{}, err
+	}
+	return factory.Common{OutDir: outDir, Key: key, Version: Version, Log: w, Isolation: isolation, Journal: journal}, nil
+}
+
+// Journal returns the durable record of runs on this machine.
+func Journal() (*runlog.Journal, error) {
+	dir, err := StateDir()
 	if err != nil {
 		return nil, err
 	}
-	return factory.Run(ctx, factory.Options{
-		Fixture: fx, OutDir: outDir, Key: key, Version: Version, Log: w,
+	return runlog.Open(filepath.Join(dir, "runs")), nil
+}
+
+// Runs prints every recorded run, newest first.
+func Runs(w io.Writer) error {
+	j, err := Journal()
+	if err != nil {
+		return err
+	}
+	recs, err := j.List(time.Now())
+	if err != nil {
+		return err
+	}
+	if len(recs) == 0 {
+		fmt.Fprintln(w, "no runs recorded")
+		return nil
+	}
+	for _, r := range recs {
+		detail := r.Bundle
+		if r.Error != "" {
+			detail = r.Error
+		}
+		fmt.Fprintf(w, "%-24s %-7s %-11s %s\n", r.RunID, r.Kind, r.Status, r.Task)
+		if detail != "" {
+			fmt.Fprintf(w, "%-24s %s\n", "", detail)
+		}
+	}
+	return nil
+}
+
+// Demo runs the fixture flow and writes a bundle under outDir.
+func Demo(ctx context.Context, outDir, isolation string, w io.Writer) (*factory.Result, error) {
+	fx, err := fixture.Get(DemoFixture)
+	if err != nil {
+		return nil, err
+	}
+	c, err := common(outDir, isolation, w)
+	if err != nil {
+		return nil, err
+	}
+	return factory.Run(ctx, factory.Options{Common: c, Fixture: fx})
+}
+
+// AttestRequest names the two commits to compare and the trusted policy.
+type AttestRequest struct {
+	Repo, Base, Candidate, PolicyFile, Title, OutDir, Isolation string
+}
+
+// Attest runs the flow on two commits of a local repository.
+func Attest(ctx context.Context, r AttestRequest, w io.Writer) (*factory.Result, error) {
+	c, err := common(r.OutDir, r.Isolation, w)
+	if err != nil {
+		return nil, err
+	}
+	return factory.Attest(ctx, factory.AttestOptions{
+		Common: c, Repo: r.Repo, Base: r.Base, Candidate: r.Candidate, PolicyFile: r.PolicyFile, Title: r.Title,
 	})
 }
 
+// VerifyRequest configures verification of a bundle.
+type VerifyRequest struct {
+	Bundle           string
+	TrustedKey       string
+	RequireIsolation string
+	Replay           bool
+	Repo             string // replay of a git source
+	PolicyFile       string // replay of a git source attested with --policy
+	Isolation        string // isolation for the replayed checks
+}
+
 // Verify checks a bundle offline and optionally replays its checks.
-func Verify(ctx context.Context, bundle, trustedKey string, replay bool, w io.Writer) (*evidence.Report, error) {
-	rep, err := evidence.Verify(bundle, evidence.Options{TrustedKey: trustedKey})
+func Verify(ctx context.Context, r VerifyRequest, w io.Writer) (*evidence.Report, error) {
+	rep, err := evidence.Verify(r.Bundle, evidence.Options{TrustedKey: r.TrustedKey, RequireIsolation: r.RequireIsolation})
 	if err != nil {
 		return nil, err
 	}
 	m := rep.Manifest
-	fmt.Fprintf(w, "integrity  ok: %d artifacts, policy, scope and check set\n", len(m.Artifacts))
+	fmt.Fprintf(w, "integrity  ok: signature, %d artifacts, policy, scope and check set\n", len(m.Artifacts))
 	if rep.SignerPinned {
 		fmt.Fprintf(w, "signer     trusted key %s\n", rep.KeyID)
 	} else {
 		fmt.Fprintf(w, "signer     NOT PINNED: %s proves integrity, not origin (use --trusted-key)\n", rep.KeyID)
 	}
-	fmt.Fprintf(w, "class      %s evidence, adapter %s\n", m.EvidenceClass, m.Adapter.Name)
+	fmt.Fprintf(w, "class      %s evidence, adapter %s, %s isolation\n", m.EvidenceClass, m.Adapter.Name, m.Environment.Isolation)
+	if m.Candidate.GitCommit != "" {
+		fmt.Fprintf(w, "commit     %s (base %s)\n", m.Candidate.GitCommit, m.Source.GitCommit)
+	}
 	fmt.Fprintf(w, "candidate  %s\n", m.Candidate.Tree)
-	if replay {
+	if !m.RegressionProof {
+		fmt.Fprintln(w, "note       the checks also passed on the base: this shows no regression, not a fix")
+	}
+	if r.Replay {
 		fmt.Fprintln(w, "replay     rebuilding the candidate and re-running checks from local policy")
-		if err := factory.Replay(ctx, bundle, m, w); err != nil {
+		err := factory.Replay(ctx, r.Bundle, m, factory.ReplayOptions{
+			Common: factory.Common{Log: w, Isolation: r.Isolation}, Repo: r.Repo, PolicyFile: r.PolicyFile,
+		})
+		if err != nil {
 			return nil, fmt.Errorf("replay: %w", err)
 		}
 		fmt.Fprintln(w, "replay     ok: same candidate tree, same outcome")

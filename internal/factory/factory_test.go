@@ -3,6 +3,7 @@ package factory
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,23 +12,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Nonnotech/NonnoFactory/internal/adapter"
 	"github.com/Nonnotech/NonnoFactory/internal/evidence"
 	"github.com/Nonnotech/NonnoFactory/internal/fixture"
+	"github.com/Nonnotech/NonnoFactory/internal/policy"
+	"github.com/Nonnotech/NonnoFactory/internal/runlog"
+	"github.com/Nonnotech/NonnoFactory/internal/runner"
 	"github.com/Nonnotech/NonnoFactory/internal/workspace"
 )
 
 // These tests run the real flow, including `go test` on the fixture.
-
-func newKey(t *testing.T) ed25519.PrivateKey {
-	t.Helper()
-	_, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return key
-}
 
 // cacheDir is one build cache shared by the tests in this package, to keep
 // them fast. Production runs use a fresh cache per run.
@@ -39,29 +35,6 @@ var cacheDir = sync.OnceValue(func() string {
 	return dir
 })
 
-func TestMain(m *testing.M) {
-	code := m.Run()
-	os.RemoveAll(cacheDir())
-	os.RemoveAll(sharedDir)
-	os.Exit(code)
-}
-
-func runDemo(t *testing.T, ad adapter.Adapter) (*Result, ed25519.PrivateKey, error) {
-	t.Helper()
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("go toolchain not on PATH")
-	}
-	fx, err := fixture.Get("slugify")
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := newKey(t)
-	res, err := Run(context.Background(), Options{
-		Fixture: fx, Adapter: ad, OutDir: t.TempDir(), Key: key, Version: "test", CacheDir: cacheDir(),
-	})
-	return res, key, err
-}
-
 var (
 	sharedOnce sync.Once
 	sharedDir  string
@@ -69,19 +42,62 @@ var (
 	sharedKey  ed25519.PrivateKey
 )
 
-// verified returns a private copy of one verified bundle. The flow runs once;
-// each test gets its own copy to tamper with.
-func verified(t *testing.T) (*Result, ed25519.PrivateKey) {
+func TestMain(m *testing.M) {
+	code := m.Run()
+	os.RemoveAll(cacheDir())
+	os.RemoveAll(sharedDir)
+	os.Exit(code)
+}
+
+func needGo(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go toolchain not on PATH")
 	}
+}
+
+func newKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func commonFor(t *testing.T, key ed25519.PrivateKey) Common {
+	return Common{OutDir: t.TempDir(), Key: key, Version: "test", CacheDir: cacheDir()}
+}
+
+func slugify(t *testing.T) fixture.Fixture {
+	t.Helper()
+	fx, err := fixture.Get("slugify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fx
+}
+
+func runDemo(t *testing.T, ad adapter.Adapter) (*Result, ed25519.PrivateKey, error) {
+	t.Helper()
+	needGo(t)
+	key := newKey(t)
+	res, err := Run(context.Background(), Options{Common: commonFor(t, key), Fixture: slugify(t), Adapter: ad})
+	return res, key, err
+}
+
+// verified returns a private copy of one verified bundle. The flow runs once;
+// each test gets its own copy to tamper with.
+func verified(t *testing.T) (*Result, ed25519.PrivateKey) {
+	t.Helper()
+	needGo(t)
 	sharedOnce.Do(func() {
 		fx, _ := fixture.Get("slugify")
 		_, sharedKey, _ = ed25519.GenerateKey(nil)
 		sharedDir, _ = os.MkdirTemp("", "nonnofactory-shared-")
 		sharedRes, _ = Run(context.Background(), Options{
-			Fixture: fx, OutDir: sharedDir, Key: sharedKey, Version: "test", CacheDir: cacheDir(),
+			Common:  Common{OutDir: sharedDir, Key: sharedKey, Version: "test", CacheDir: cacheDir()},
+			Fixture: fx,
 		})
 	})
 	if sharedRes == nil || sharedRes.Manifest.Verdict != evidence.VerdictVerified {
@@ -103,26 +119,17 @@ func (f funcAdapter) Propose(_ context.Context, _ adapter.Task, dir string) erro
 	return f(dir)
 }
 
-func rewriteManifest(t *testing.T, dir string, key ed25519.PrivateKey, edit func(*evidence.Manifest)) {
+// reseal edits the predicate of a bundle and signs it again with key: what a
+// dishonest holder of the signing key could do.
+func reseal(t *testing.T, dir string, key ed25519.PrivateKey, edit func(*evidence.Manifest)) {
 	t.Helper()
-	path := filepath.Join(dir, "manifest.json")
-	raw, err := os.ReadFile(path)
+	rep, err := evidence.Verify(dir, evidence.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var m evidence.Manifest
-	if err := json.Unmarshal(raw, &m); err != nil {
+	edit(rep.Manifest)
+	if err := evidence.Seal(dir, rep.Manifest, key); err != nil {
 		t.Fatal(err)
-	}
-	edit(&m)
-	raw, _ = json.MarshalIndent(&m, "", "  ")
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if key != nil {
-		if err := evidence.Sign(dir, key); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
@@ -135,6 +142,10 @@ func mustReject(t *testing.T, dir, wantSubstring string) {
 	if !strings.Contains(err.Error(), wantSubstring) {
 		t.Fatalf("rejected with %q, want it to contain %q", err, wantSubstring)
 	}
+}
+
+func replay(dir string, m *evidence.Manifest, repo string) error {
+	return Replay(context.Background(), dir, m, ReplayOptions{Common: Common{CacheDir: cacheDir()}, Repo: repo})
 }
 
 // AT-01, AT-02: red on base, green on candidate, bundle verifies offline and replays.
@@ -173,9 +184,73 @@ func TestRedGreenVerifyReplay(t *testing.T) {
 	if rep, _ := evidence.Verify(res.BundleDir, evidence.Options{}); rep == nil || rep.SignerPinned {
 		t.Error("without a trusted key the signer must be reported as not pinned")
 	}
-	if err := Replay(context.Background(), res.BundleDir, rep.Manifest, nil); err != nil {
+	if _, err := evidence.Verify(res.BundleDir, evidence.Options{RequireIsolation: evidence.IsolationContainer}); err == nil {
+		t.Error("process evidence must not satisfy a container requirement")
+	}
+	if err := replay(res.BundleDir, rep.Manifest, ""); err != nil {
 		t.Fatalf("replay: %v", err)
 	}
+}
+
+// The envelope is standard DSSE carrying an in-toto Statement, so tools that
+// know nothing about NonnoFactory can read what the evidence is about.
+func TestEnvelopeIsStandardDSSEWithInTotoStatement(t *testing.T) {
+	res, _ := verified(t)
+	raw, err := os.ReadFile(filepath.Join(res.BundleDir, evidence.EnvelopeName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env struct {
+		PayloadType string `json:"payloadType"`
+		Payload     string `json:"payload"`
+		Signatures  []struct {
+			KeyID string `json:"keyid"`
+			Sig   string `json:"sig"`
+		} `json:"signatures"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.PayloadType != "application/vnd.in-toto+json" || len(env.Signatures) != 1 {
+		t.Fatalf("unexpected envelope: %+v", env)
+	}
+	payload, err := base64.StdEncoding.DecodeString(env.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Verify the signature with nothing but the standard library and the
+	// DSSE pre-authentication encoding written out by hand.
+	pae := []byte("DSSEv1 28 application/vnd.in-toto+json " + itoa(len(payload)) + " " + string(payload))
+	sig, _ := base64.StdEncoding.DecodeString(env.Signatures[0].Sig)
+	if !ed25519.Verify(sharedKey.Public().(ed25519.PublicKey), pae, sig) {
+		t.Fatal("signature is not a DSSE signature over the payload")
+	}
+	var st struct {
+		Type    string `json:"_type"`
+		Subject []struct {
+			Name   string            `json:"name"`
+			Digest map[string]string `json:"digest"`
+		} `json:"subject"`
+		PredicateType string `json:"predicateType"`
+	}
+	if err := json.Unmarshal(payload, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Type != "https://in-toto.io/Statement/v1" || st.PredicateType != evidence.PredicateType {
+		t.Fatalf("unexpected statement header: %+v", st)
+	}
+	if len(st.Subject) != 2 || st.Subject[0].Name != "candidate" || st.Subject[1].Name != "slug.go" {
+		t.Fatalf("subjects must be the candidate and its post-images: %+v", st.Subject)
+	}
+	post, _ := os.ReadFile(filepath.Join(res.BundleDir, "files", "slug.go"))
+	if "sha256:"+st.Subject[1].Digest["sha256"] != workspace.HashBytes(post) {
+		t.Error("post-image subject digest must be the plain sha256 of the file")
+	}
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
 }
 
 // AT-03: any tampering is rejected with a specific reason.
@@ -188,9 +263,24 @@ func TestTamperedBundleIsRejected(t *testing.T) {
 		}
 		mustReject(t, res.BundleDir, "does not match its digest")
 	})
-	t.Run("manifest without re-signing", func(t *testing.T) {
+	t.Run("statement edited without the key", func(t *testing.T) {
 		res, _ := verified(t)
-		rewriteManifest(t, res.BundleDir, nil, func(m *evidence.Manifest) { m.EvidenceClass = evidence.ClassLive })
+		p := filepath.Join(res.BundleDir, evidence.EnvelopeName)
+		raw, _ := os.ReadFile(p)
+		var env map[string]any
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := base64.StdEncoding.DecodeString(env["payload"].(string))
+		edited := strings.Replace(string(payload), `"evidence_class":"fixture"`, `"evidence_class":"live"`, 1)
+		if edited == string(payload) {
+			t.Fatal("test did not change the payload")
+		}
+		env["payload"] = base64.StdEncoding.EncodeToString([]byte(edited))
+		raw, _ = json.Marshal(env)
+		if err := os.WriteFile(p, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
 		mustReject(t, res.BundleDir, "signature does not match")
 	})
 	t.Run("extra file", func(t *testing.T) {
@@ -198,22 +288,31 @@ func TestTamperedBundleIsRejected(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(res.BundleDir, "extra.txt"), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		mustReject(t, res.BundleDir, "not listed in the manifest")
+		mustReject(t, res.BundleDir, "not listed in the statement")
 	})
 	t.Run("re-signed by another key", func(t *testing.T) {
 		res, _ := verified(t)
-		if err := evidence.Sign(res.BundleDir, newKey(t)); err != nil {
-			t.Fatal(err)
-		}
+		reseal(t, res.BundleDir, newKey(t), func(*evidence.Manifest) {})
 		if _, err := evidence.Verify(res.BundleDir, evidence.Options{TrustedKey: res.KeyID}); err == nil ||
 			!strings.Contains(err.Error(), "expected trusted key") {
 			t.Fatalf("want trusted key mismatch, got %v", err)
 		}
 	})
+	t.Run("public key swapped", func(t *testing.T) {
+		res, _ := verified(t)
+		other := filepath.Join(t.TempDir(), "other")
+		os.Mkdir(other, 0o755)
+		if err := evidence.Seal(other, res.Manifest, newKey(t)); err != nil {
+			t.Fatal(err)
+		}
+		pk, _ := os.ReadFile(filepath.Join(other, evidence.PublicKeyName))
+		os.WriteFile(filepath.Join(res.BundleDir, evidence.PublicKeyName), pk, 0o644)
+		mustReject(t, res.BundleDir, "signature does not match")
+	})
 }
 
 // Claims a signer could make dishonestly are still rejected (AT-10, AT-11).
-func TestDishonestButValidlySignedManifestIsRejected(t *testing.T) {
+func TestDishonestButValidlySignedStatementIsRejected(t *testing.T) {
 	cases := []struct {
 		name, want string
 		edit       func(*evidence.Manifest)
@@ -250,11 +349,17 @@ func TestDishonestButValidlySignedManifestIsRejected(t *testing.T) {
 		{"regression proof without red", "without a failing base check", func(m *evidence.Manifest) {
 			m.Checks[0].ExitCode = 0
 		}},
+		{"fixture claiming a commit", "cannot name git commits", func(m *evidence.Manifest) {
+			m.Candidate.GitCommit = strings.Repeat("a", 40)
+		}},
+		{"invented isolation", "unknown isolation", func(m *evidence.Manifest) {
+			m.Environment.Isolation = "vm"
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			res, key := verified(t)
-			rewriteManifest(t, res.BundleDir, key, c.edit)
+			reseal(t, res.BundleDir, key, c.edit)
 			mustReject(t, res.BundleDir, c.want)
 		})
 	}
@@ -275,18 +380,13 @@ func TestScopeViolationWritesNoEvidence(t *testing.T) {
 	}
 	for name, propose := range cases {
 		t.Run(name, func(t *testing.T) {
-			fx, _ := fixture.Get("slugify")
-			if _, err := exec.LookPath("go"); err != nil {
-				t.Skip("go toolchain not on PATH")
-			}
-			out := t.TempDir()
-			_, err := Run(context.Background(), Options{
-				Fixture: fx, Adapter: funcAdapter(propose), OutDir: out, Key: newKey(t), Version: "test", CacheDir: cacheDir(),
-			})
+			needGo(t)
+			c := commonFor(t, newKey(t))
+			_, err := Run(context.Background(), Options{Common: c, Fixture: slugify(t), Adapter: funcAdapter(propose)})
 			if !errors.Is(err, ErrScope) {
 				t.Fatalf("want ErrScope, got %v", err)
 			}
-			if entries, _ := os.ReadDir(out); len(entries) != 0 {
+			if entries, _ := os.ReadDir(c.OutDir); len(entries) != 0 {
 				t.Fatalf("no bundle may be written, found %d entries", len(entries))
 			}
 		})
@@ -322,28 +422,152 @@ func TestWrongFixIsRecordedAsFailed(t *testing.T) {
 }
 
 // Replay rebuilds from the trusted fixture: a swapped post-image is caught
-// even when the manifest is re-signed to match it.
+// even when the statement is re-signed to match it.
 func TestReplayCatchesSwappedPostImage(t *testing.T) {
 	res, key := verified(t)
 	evil := []byte("package slug\n\nfunc Slugify(string) string { return \"\" }\n")
 	if err := os.WriteFile(filepath.Join(res.BundleDir, "files", "slug.go"), evil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rewriteManifest(t, res.BundleDir, key, func(m *evidence.Manifest) {
-		h := workspace.HashBytes(evil)
-		m.Candidate.Changes[0].SHA256 = h
-		for i := range m.Artifacts {
-			if m.Artifacts[i].Path == "files/slug.go" {
-				m.Artifacts[i].SHA256, m.Artifacts[i].Size = h, int64(len(evil))
-			}
+	// Verify refuses the bundle as it stands, so build the lie from the
+	// original manifest instead of reading it back.
+	m := *res.Manifest
+	m.Candidate.Changes = []evidence.Change{{Path: "slug.go", Status: "modified", SHA256: workspace.HashBytes(evil)}}
+	m.Artifacts = append([]evidence.ResourceDescriptor{}, m.Artifacts...)
+	for i := range m.Artifacts {
+		if m.Artifacts[i].Name == "files/slug.go" {
+			m.Artifacts[i].Digest = map[string]string{"sha256": strings.TrimPrefix(workspace.HashBytes(evil), "sha256:")}
 		}
-	})
+	}
+	if err := evidence.Seal(res.BundleDir, &m, key); err != nil {
+		t.Fatal(err)
+	}
 	rep, err := evidence.Verify(res.BundleDir, evidence.Options{})
 	if err != nil {
 		t.Fatalf("offline verification cannot see this lie: %v", err)
 	}
-	err = Replay(context.Background(), res.BundleDir, rep.Manifest, nil)
+	err = replay(res.BundleDir, rep.Manifest, "")
 	if err == nil || !strings.Contains(err.Error(), "rebuilt candidate") {
 		t.Fatalf("replay must reject the rebuilt tree, got %v", err)
 	}
+}
+
+// With container isolation the same flow runs with no network, one mounted
+// directory and no host environment.
+func TestDemoInContainer(t *testing.T) {
+	fx := slugify(t)
+	if out, err := exec.Command("docker", "image", "inspect", fx.Policy.Image).CombinedOutput(); err != nil {
+		reason := "docker or the pinned image is not available: " + strings.TrimSpace(string(out)) + " " + err.Error()
+		// CI sets this so that the container path can never be skipped silently.
+		if os.Getenv("NONNOFACTORY_REQUIRE_CONTAINER") != "" {
+			t.Fatal(reason)
+		}
+		t.Skip(reason)
+	}
+	key := newKey(t)
+	c := commonFor(t, key)
+	c.Isolation = evidence.IsolationContainer
+	res, err := Run(context.Background(), Options{Common: c, Fixture: fx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Manifest.Verdict != evidence.VerdictVerified || res.Manifest.Environment.Isolation != evidence.IsolationContainer {
+		t.Fatalf("verdict %s, isolation %s", res.Manifest.Verdict, res.Manifest.Environment.Isolation)
+	}
+	if _, err := evidence.Verify(res.BundleDir, evidence.Options{RequireIsolation: evidence.IsolationContainer}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every outcome is recorded durably, and a rejected run is recorded as
+// rejected rather than disappearing.
+func TestRunsAreJournaled(t *testing.T) {
+	needGo(t)
+	j := runlog.Open(t.TempDir())
+	c := commonFor(t, newKey(t))
+	c.Journal = j
+	if _, err := Run(context.Background(), Options{Common: c, Fixture: slugify(t)}); err != nil {
+		t.Fatal(err)
+	}
+	c.OutDir = t.TempDir()
+	Run(context.Background(), Options{Common: c, Fixture: slugify(t), Adapter: funcAdapter(func(dir string) error {
+		return os.Remove(filepath.Join(dir, "slug_test.go"))
+	})})
+	recs, err := j.List(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]int{}
+	for _, r := range recs {
+		statuses[r.Status]++
+	}
+	if statuses[runlog.StatusVerified] != 1 || statuses[runlog.StatusRejected] != 1 || len(recs) != 2 {
+		t.Fatalf("journal = %v", statuses)
+	}
+}
+
+// AT-04 end to end: the process is killed in the middle of a check. No
+// bundle appears, and the journal reports the run as interrupted.
+func TestKilledRunLeavesNoEvidenceAndIsInterrupted(t *testing.T) {
+	needGo(t)
+	state, out := t.TempDir(), t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Re-run this test binary as a worker and let the runner kill it, with
+	// its whole process tree, shortly after it starts its first check.
+	env := append(os.Environ(), "FACTORY_HELPER_STATE="+state, "FACTORY_HELPER_OUT="+out)
+	res, err := runner.Run(context.Background(), t.TempDir(),
+		[]string{exe, "-test.run", "^TestHelperWorker$"}, 4*time.Second, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.TimedOut {
+		t.Skipf("the worker finished before it could be killed:\n%s", res.Output)
+	}
+	if entries, _ := os.ReadDir(out); len(entries) != 0 {
+		t.Fatalf("a killed run must leave no bundle, found %v", entries)
+	}
+	j := runlog.Open(state)
+	recs, err := j.List(time.Now().Add(runlog.StaleAfter + time.Second))
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("want one journal record, got %v %v", recs, err)
+	}
+	if recs[0].Status != runlog.StatusInterrupted {
+		t.Fatalf("status = %s, want interrupted", recs[0].Status)
+	}
+}
+
+// TestHelperWorker is the worker process for the test above. It does nothing
+// when run as part of the normal suite.
+func TestHelperWorker(t *testing.T) {
+	state := os.Getenv("FACTORY_HELPER_STATE")
+	if state == "" {
+		t.Skip("helper for TestKilledRunLeavesNoEvidenceAndIsInterrupted")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same fixture, judged by a check that is still running when the
+	// worker is killed.
+	fx := slugify(t)
+	fx.Policy = policy.Policy{
+		AllowedPaths: []string{"slug.go"},
+		Checks:       []policy.Check{{ID: "unit", Argv: []string{exe, "-test.run", "^TestHelperSleep$"}, TimeoutSeconds: 120}},
+		Env:          map[string]string{"FACTORY_HELPER_SLEEP": "1"},
+	}.Sealed()
+	Run(context.Background(), Options{
+		Common:  Common{OutDir: os.Getenv("FACTORY_HELPER_OUT"), Key: newKey(t), Version: "test", Journal: runlog.Open(state)},
+		Fixture: fx,
+	})
+}
+
+// TestHelperSleep is the long-running check used by TestHelperWorker.
+func TestHelperSleep(t *testing.T) {
+	if os.Getenv("FACTORY_HELPER_SLEEP") == "" {
+		t.Skip("helper for TestKilledRunLeavesNoEvidenceAndIsInterrupted")
+	}
+	time.Sleep(time.Minute)
 }

@@ -64,18 +64,22 @@ var tools = []tool{
 			"deterministic adapter, independent checks on the frozen candidate, and a signed evidence bundle. " +
 			"The result is fixture evidence, not evidence about any real repository.",
 		InputSchema: object(map[string]any{
-			"out_dir": map[string]any{"type": "string", "description": "Directory for the bundle. Default: .nonnofactory/evidence"},
+			"out_dir":   map[string]any{"type": "string", "description": "Directory for the bundle. Default: .nonnofactory/evidence"},
+			"isolation": map[string]any{"type": "string", "enum": []string{"process", "container"}, "description": "Default: process"},
 		}),
 	},
 	{
 		Name: "evidence_verify",
 		Description: "Verify an evidence bundle offline: signature, artifact digests, policy digest, change scope and " +
 			"the complete expected check set. Without trusted_key the result proves integrity, not origin. " +
-			"With replay, the candidate is rebuilt and checks are re-run from trusted local policy.",
+			"With replay, a fixture bundle is rebuilt and its checks re-run from built-in policy. Replay of a " +
+			"repository bundle is not offered over MCP, because it would run commands from a policy the client " +
+			"chooses; use the CLI for that.",
 		InputSchema: object(map[string]any{
-			"bundle_dir":  map[string]any{"type": "string", "description": "Path of the bundle directory"},
-			"trusted_key": map[string]any{"type": "string", "description": "Key id (sha256:…) the bundle must be signed with"},
-			"replay":      map[string]any{"type": "boolean", "description": "Re-run the checks"},
+			"bundle_dir":        map[string]any{"type": "string", "description": "Path of the bundle directory"},
+			"trusted_key":       map[string]any{"type": "string", "description": "Key id (sha256:…) the bundle must be signed with"},
+			"require_isolation": map[string]any{"type": "string", "enum": []string{"process", "container"}, "description": "Reject evidence produced with another isolation"},
+			"replay":            map[string]any{"type": "boolean", "description": "Re-run the checks (fixture bundles only)"},
 		}, "bundle_dir"),
 	},
 }
@@ -106,17 +110,18 @@ func callTool(ctx context.Context, name string, args json.RawMessage) (map[strin
 		if err := strictArgs(args, &struct{}{}); err != nil {
 			return badArgs(err)
 		}
-		ok := app.Doctor(&out)
+		ok := app.Doctor(ctx, &out)
 		return textResult(out.String(), !ok), nil
 
 	case "demo_run":
 		var a struct {
-			OutDir string `json:"out_dir"`
+			OutDir    string `json:"out_dir"`
+			Isolation string `json:"isolation"`
 		}
 		if err := strictArgs(args, &a); err != nil {
 			return badArgs(err)
 		}
-		res, err := app.Demo(ctx, a.OutDir, &out)
+		res, err := app.Demo(ctx, a.OutDir, a.Isolation, &out)
 		if err != nil {
 			return textResult(out.String()+"error: "+err.Error(), true), nil
 		}
@@ -125,9 +130,10 @@ func callTool(ctx context.Context, name string, args json.RawMessage) (map[strin
 
 	case "evidence_verify":
 		var a struct {
-			BundleDir  string `json:"bundle_dir"`
-			TrustedKey string `json:"trusted_key"`
-			Replay     bool   `json:"replay"`
+			BundleDir        string `json:"bundle_dir"`
+			TrustedKey       string `json:"trusted_key"`
+			RequireIsolation string `json:"require_isolation"`
+			Replay           bool   `json:"replay"`
 		}
 		if err := strictArgs(args, &a); err != nil {
 			return badArgs(err)
@@ -135,7 +141,11 @@ func callTool(ctx context.Context, name string, args json.RawMessage) (map[strin
 		if a.BundleDir == "" {
 			return badArgs(errors.New("bundle_dir is required"))
 		}
-		rep, err := app.Verify(ctx, a.BundleDir, a.TrustedKey, a.Replay, &out)
+		// No Repo and no PolicyFile: replay can only use built-in fixture
+		// policy, so a client can never choose the commands that run.
+		rep, err := app.Verify(ctx, app.VerifyRequest{
+			Bundle: a.BundleDir, TrustedKey: a.TrustedKey, RequireIsolation: a.RequireIsolation, Replay: a.Replay,
+		}, &out)
 		if err != nil {
 			return textResult(out.String()+"REJECTED: "+err.Error(), true), nil
 		}

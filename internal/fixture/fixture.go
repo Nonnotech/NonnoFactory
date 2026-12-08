@@ -43,6 +43,8 @@ var fixtures = map[string]Fixture{
 			Checks: []policy.Check{
 				{ID: "unit", Argv: []string{"go", "test", "-count=1", "./..."}, TimeoutSeconds: 120},
 			},
+			// Used only with container isolation. Pinned by digest.
+			Image: "golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191",
 		}.Sealed(),
 		BaseTree: "sha256:018dbef8441c16790cbbe31615a20045a061215170c7d7fcf4ab31f6eca92561",
 	},

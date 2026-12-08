@@ -1,16 +1,21 @@
 // Package runner executes one trusted command with a timeout, a bounded
-// output buffer and an allow-listed environment.
+// output buffer and a controlled environment, either as a host process or
+// inside a container.
 //
-// This is process hygiene, not a sandbox: the command can still read the
-// host file system and use the network. See docs/ARCHITECTURE.md.
+// A host process is hygiene, not a sandbox: the command can still read the
+// host file system and use the network. A container confines it to one
+// mounted directory and, by default, no network. See docs/ARCHITECTURE.md.
 package runner
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -55,35 +60,43 @@ var passthrough = []string{
 	"TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "GOROOT",
 }
 
-// Env builds the environment for a check. cacheDir receives build caches so
-// that nothing is written to the user's own caches.
-func Env(cacheDir string) []string {
-	var env []string
+// Env builds the environment for a host-process check. cacheDir receives
+// build caches so that nothing is written to the user's own caches. extra
+// comes from trusted policy and overrides the defaults.
+func Env(cacheDir string, extra map[string]string) []string {
+	vars := map[string]string{}
 	for _, kv := range os.Environ() {
-		name, _, ok := strings.Cut(kv, "=")
+		name, value, ok := strings.Cut(kv, "=")
 		if !ok {
 			continue
 		}
 		for _, allowed := range passthrough {
 			if strings.EqualFold(name, allowed) {
-				env = append(env, kv)
+				vars[name] = value
 				break
 			}
 		}
 	}
-	return append(env,
-		"GOCACHE="+cacheDir,
-		"GOENV=off",
-		"GOFLAGS=",
-		"GOPROXY=off",
-		"GOWORK=off",
-		"GOTOOLCHAIN=local",
-		"CGO_ENABLED=0",
-	)
+	for k, v := range map[string]string{
+		"GOCACHE": cacheDir, "GOENV": "off", "GOFLAGS": "", "GOPROXY": "off",
+		"GOWORK": "off", "GOTOOLCHAIN": "local", "CGO_ENABLED": "0",
+	} {
+		vars[k] = v
+	}
+	for k, v := range extra {
+		vars[k] = v
+	}
+	env := make([]string, 0, len(vars))
+	for k, v := range vars {
+		env = append(env, k+"="+v)
+	}
+	sort.Strings(env)
+	return env
 }
 
-// Run executes argv in dir. An error is returned only when the command could
-// not be started; a non-zero exit or a timeout is reported in Result.
+// Run executes argv in dir as a host process. An error is returned only when
+// the command could not be started; a non-zero exit or a timeout is reported
+// in Result. On timeout the whole process tree is killed.
 func Run(ctx context.Context, dir string, argv []string, timeout time.Duration, env []string) (Result, error) {
 	if len(argv) == 0 {
 		return Result{}, errors.New("runner: empty argv")
@@ -101,6 +114,7 @@ func Run(ctx context.Context, dir string, argv []string, timeout time.Duration, 
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.WaitDelay = 5 * time.Second
+	killTree(cmd)
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
@@ -123,6 +137,97 @@ func Run(ctx context.Context, dir string, argv []string, timeout time.Duration, 
 		}
 	default:
 		res.ExitCode = -1
+	}
+	return res, nil
+}
+
+// Container describes container isolation for a check.
+type Container struct {
+	Image   string            // pinned by digest
+	Network bool              // false: no network at all
+	Env     map[string]string // from trusted policy
+}
+
+// ContainerRuntime returns the container CLI to use, or an error.
+func ContainerRuntime() (string, error) {
+	path, err := exec.LookPath("docker")
+	if err != nil {
+		return "", errors.New("container isolation needs the docker CLI on PATH")
+	}
+	return path, nil
+}
+
+// containerArgs builds the docker command line. Only dir is mounted; all
+// capabilities are dropped; the host environment is not inherited.
+func containerArgs(name, dir string, argv []string, c Container) []string {
+	network := "none"
+	if c.Network {
+		network = "bridge"
+	}
+	args := []string{
+		"run", "--rm", "--init", "--name", name,
+		"--network", network,
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--pids-limit", "1024", "--memory", "4g", "--cpus", "2",
+		"--volume", dir + ":/work", "--workdir", "/work",
+		"--tmpfs", "/tmp:exec,mode=1777",
+	}
+	if user := containerUser(); user != "" {
+		args = append(args, "--user", user)
+	}
+	vars := map[string]string{
+		"HOME": "/tmp", "GOCACHE": "/tmp/gocache", "GOPATH": "/tmp/go",
+		"GOFLAGS": "", "GOTOOLCHAIN": "local", "CGO_ENABLED": "0",
+	}
+	if !c.Network {
+		vars["GOPROXY"] = "off"
+	}
+	for k, v := range c.Env {
+		vars[k] = v
+	}
+	names := make([]string, 0, len(vars))
+	for k := range vars {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		args = append(args, "--env", k+"="+vars[k])
+	}
+	args = append(args, c.Image)
+	return append(args, argv...)
+}
+
+// RunContainer executes argv inside a fresh container with dir mounted at
+// /work. On timeout the container is killed.
+func RunContainer(ctx context.Context, dir string, argv []string, timeout time.Duration, c Container) (Result, error) {
+	docker, err := ContainerRuntime()
+	if err != nil {
+		return Result{}, err
+	}
+	if !strings.Contains(c.Image, "@sha256:") {
+		return Result{}, fmt.Errorf("runner: image %q is not pinned by digest", c.Image)
+	}
+	if len(argv) == 0 {
+		return Result{}, errors.New("runner: empty argv")
+	}
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		return Result{}, err
+	}
+	name := "nonnofactory-" + hex.EncodeToString(b)
+	// The docker CLI itself is trusted and keeps the host environment; the
+	// container receives only what containerArgs passes.
+	res, err := Run(ctx, dir, append([]string{docker}, containerArgs(name, dir, argv, c)...), timeout, os.Environ())
+	if err != nil {
+		return res, err
+	}
+	if res.TimedOut || ctx.Err() != nil {
+		exec.Command(docker, "kill", name).Run()
+	}
+	// 125: the docker daemon failed; 126/127: the command could not be
+	// invoked. These are infrastructure failures, not check results.
+	if !res.TimedOut && res.ExitCode == 125 {
+		return res, fmt.Errorf("runner: container could not be started:\n%s", res.Output)
 	}
 	return res, nil
 }

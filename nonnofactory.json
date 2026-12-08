@@ -1,0 +1,9 @@
+{
+  "allowed_paths": ["**"],
+  "protected_paths": [".github/", "LICENSE"],
+  "checks": [
+    {"id": "vet", "argv": ["go", "vet", "./..."], "timeout_seconds": 300},
+    {"id": "test", "argv": ["go", "test", "./..."], "timeout_seconds": 1200}
+  ],
+  "image": "golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191"
+}

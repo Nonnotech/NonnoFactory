@@ -1,4 +1,4 @@
-.PHONY: check fmt vet test build demo
+.PHONY: check fmt vet test build demo evidence
 
 check: fmt vet test
 
@@ -16,3 +16,7 @@ build:
 
 demo:
 	go run ./cmd/nonnofactory demo
+
+# Attest the last commit against its parent, using this repository's policy.
+evidence:
+	go run ./cmd/nonnofactory attest --base HEAD~1 --candidate HEAD
