@@ -129,6 +129,9 @@ func protected(path string, patterns []string) bool {
 
 // build exports revision sha and compiles the tool from it.
 func build(ctx context.Context, repo, sha, dir string) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
 	src := filepath.Join(dir, "src")
 	if err := gitsrc.Export(ctx, repo, sha, src); err != nil {
 		return "", err
@@ -319,7 +322,7 @@ func Run(ctx context.Context, o Options) (*Record, error) {
 			touched[p] = true
 		}
 	}
-	if corpusRev == candidate {
+	if corpusRev == candidate && candidate != baseline {
 		touched["(cases and policy were read from the candidate itself)"] = true
 	}
 	for p := range touched {
