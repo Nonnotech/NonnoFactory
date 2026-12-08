@@ -122,7 +122,9 @@ A verifier MUST check, and fail on the first violation of:
    A missing check is a failure, not a skip.
 8. `regression_proof` is true only if at least one `base` phase check on
    `source.base_tree` ended with a non-zero exit code and did not time out.
-9. `evidence_class` is `fixture` whenever `adapter.kind` is
+9. Each pair of `phase` and `id` appears at most once in `checks`, `phase`
+   is `base` or `candidate`, and every check log is a listed artifact.
+10. `evidence_class` is `fixture` whenever `adapter.kind` is
    `deterministic-fixture`.
 
 Path patterns are exact relative paths, or a directory prefix ending in `/`.

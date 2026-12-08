@@ -242,6 +242,11 @@ func TestDishonestButValidlySignedManifestIsRejected(t *testing.T) {
 		{"change outside scope", "out of scope", func(m *evidence.Manifest) {
 			m.Candidate.Changes[0].Path = "slug_test.go"
 		}},
+		{"failing duplicate hidden behind a pass", "recorded twice", func(m *evidence.Manifest) {
+			dup := m.Checks[1]
+			dup.ExitCode = 1
+			m.Checks = append(m.Checks, dup)
+		}},
 		{"regression proof without red", "without a failing base check", func(m *evidence.Manifest) {
 			m.Checks[0].ExitCode = 0
 		}},

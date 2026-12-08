@@ -359,9 +359,18 @@ func verifyClaims(m *Manifest) error {
 	if m.EvidenceClass != ClassFixture && m.EvidenceClass != ClassLive {
 		return fmt.Errorf("unknown evidence class %q", m.EvidenceClass)
 	}
+	recorded := map[string]bool{}
 	for _, c := range m.Checks {
+		if c.Phase != PhaseBase && c.Phase != PhaseCandidate {
+			return fmt.Errorf("check %s has unknown phase %q", c.ID, c.Phase)
+		}
+		key := c.Phase + "/" + c.ID
+		if recorded[key] {
+			return fmt.Errorf("check %s is recorded twice", key)
+		}
+		recorded[key] = true
 		if _, ok := artifacts[c.Log]; !ok {
-			return fmt.Errorf("log of check %s/%s is not in the bundle", c.Phase, c.ID)
+			return fmt.Errorf("log of check %s is not in the bundle", key)
 		}
 	}
 

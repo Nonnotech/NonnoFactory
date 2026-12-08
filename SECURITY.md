@@ -37,4 +37,9 @@ treated as high severity:
 - **A signature proves integrity, not origin,** unless you pin the key with
   `--trusted-key`.
 - The local signing key is stored unencrypted in the user's configuration
-  directory with owner-only permissions.
+  directory. It is created with owner-only permissions on Unix; on Windows
+  it relies on the access control of the user profile.
+- Check logs are stored as captured and may contain local paths. Redaction
+  is planned.
+- On timeout the check process is killed, but processes it started may
+  outlive it.
