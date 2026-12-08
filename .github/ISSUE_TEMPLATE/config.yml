@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/Nonnotech/NonnoFactory/discussions
+    about: Ask and discuss here.
+  - name: Security vulnerability
+    url: https://github.com/Nonnotech/NonnoFactory/security/advisories/new
+    about: Report privately. Do not open a public issue.

@@ -1,0 +1,9 @@
+# Review is required from a code owner (see docs/MAINTAINING.md).
+*                     @MarkoZ
+
+# Trusted core and the evidence format: changes need extra care.
+/internal/evidence/   @MarkoZ
+/internal/policy/     @MarkoZ
+/internal/runner/     @MarkoZ
+/docs/spec/           @MarkoZ
+/.github/             @MarkoZ

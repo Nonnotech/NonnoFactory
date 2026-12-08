@@ -1,0 +1,12 @@
+/bin/
+/dist/
+.nonnofactory/
+*.exe
+*.test
+*.out
+coverage.*
+.idea/
+.vscode/
+.DS_Store
+# Private working notes. Never commit.
+/.internal/

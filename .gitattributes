@@ -1,0 +1,3 @@
+# Evidence digests depend on exact bytes: keep LF on every platform.
+* text=auto eol=lf
+*.png binary
