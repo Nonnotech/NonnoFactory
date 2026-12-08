@@ -242,18 +242,18 @@ for findings confirmed by reading only, that a test now fails without the fix.
 | A-15 | **partly fixed.** Secrets are redacted before paths; a bundle whose files contain a passed value is refused. Encoded or split secrets and truncation before redaction are open | `TestPassedSecretInAChangedFileStopsTheBundle`; open as NF-099 |
 | A-16 | fixed for image validation; the mount is still read-write and Windows still runs as the container's default user | `TestImageMustBeAPlainPinnedReference` |
 | A-20 / B-16 | fixed for the unpinned-image test, the vacuous journal assertion and the kill test; silent skips without Go or Git, and thin CLI tests, are open | the tests themselves; NF-102 |
-| B-03 | fixed; build repeated, reports the given version | `TestBuildTimeVersionIsReported` |
+| B-03 | fixed in the code; build repeated, reports the given version. The release workflow must pass the new variable name, which is a change to a protected workflow file and waits in a separate pull request | `TestBuildTimeVersionIsReported` |
 | B-04 | fixed | `TestFinalStatusIsRecordedWhileARecordIsBeingRead` |
 | B-05 | fixed in code; no test sends a termination signal | — |
 | B-06 | fixed for waiting on input; a tool call in progress still cannot be cancelled by the client | `TestServeStopsWhenCancelled` |
 | B-07 | fixed for the output directory and network paths; results still contain absolute paths, and any local directory can be named for reading | `TestClientCannotChooseTheOutputDirectory` |
 | B-08 | fixed for creation; the mode of an existing key is still not checked, and there is no rotation command | `TestConcurrentFirstUseYieldsOneKey` |
-| B-10 | fixed in the workflow; not exercised until a pull request runs it | — |
+| B-10 | **open** until the separate pull request with the workflow change is merged; workflow files are protected by this repository's policy and need the owner's decision | — |
 | B-11 | fixed at the print sites named and in the verifier | `TestPrintable`, `TestVerifierStrictness` |
 | B-13 | corrected in the README and backlog; AT-27 has no parity test | NF-102 |
 | B-15 | fixed for corrupt records; retention, clock changes and run id collisions are open | `TestCorruptRecordDoesNotHideTheOthers`; NF-104 |
 | B-17 | fixed for batches, wrong version, client responses and line length; tools remain callable before `initialize` | `TestProtocolEdgeCases` |
-| B-18 | race detector added to CI and the release flag corrected; job split and version pinning are open | NF-101 |
+| B-18 | **open.** The race detector passes when run by hand; adding it to CI waits in the same separate pull request. Job split and version pinning are NF-101 | NF-101 |
 | B-19, B-20, B-21 | fixed in documentation, `doctor` and flag handling | `TestReplayOnlyFlagsNeedReplay` |
 | A-08, A-09, A-17, A-18, A-19, B-09, B-12, B-22, B-23, B-24, B-25, B-26 | **open** | NF-095, NF-096, NF-100, NF-101, NF-103, NF-104 |
 
