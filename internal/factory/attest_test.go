@@ -59,6 +59,11 @@ func newRepo(t *testing.T) (r testRepo, base, fix string) {
 	fx := slugify(t)
 	r = testRepo{t, t.TempDir()}
 	r.git("init", "-q", "-b", "main")
+	// Identity for commits made by the code under test (apply), which runs
+	// git without the -c flags used by this helper.
+	r.git("config", "user.name", "Test")
+	r.git("config", "user.email", "test@example.com")
+	r.git("config", "commit.gpgsign", "false")
 	if err := fx.Materialize(r.dir); err != nil {
 		t.Fatal(err)
 	}
