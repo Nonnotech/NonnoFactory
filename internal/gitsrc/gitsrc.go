@@ -202,6 +202,25 @@ func writeBlobs(r *bufio.Reader, dst string, n int, entry func(int) (path, blob 
 	return nil
 }
 
+// ChangedPaths lists the paths that differ between two commits, without
+// rename detection: a moved file appears under both names.
+func ChangedPaths(ctx context.Context, repo, from, to string) ([]string, error) {
+	if !ValidSHA(from) || !ValidSHA(to) {
+		return nil, fmt.Errorf("invalid commit id")
+	}
+	out, err := run(git(ctx, repo, "diff-tree", "-r", "-z", "--no-renames", "--name-only", from, to))
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range bytes.Split(out, []byte{0}) {
+		if len(p) > 0 {
+			paths = append(paths, string(p))
+		}
+	}
+	return paths, nil
+}
+
 // FileChange is one path to write or remove when building a commit.
 type FileChange struct {
 	Path    string

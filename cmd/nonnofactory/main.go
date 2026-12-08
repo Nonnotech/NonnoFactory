@@ -74,6 +74,10 @@ Usage:
   nonnofactory mcp
       Serve doctor, demo and verify over MCP (stdio).
 
+  nonnofactory evolve run|log|approve|rollback
+      Measure whether a change to the tool itself is an improvement, and
+      keep the record. See "nonnofactory evolve".
+
   nonnofactory version
 
 Exit status: 0 success, 1 failed check or verification, 2 usage error.
@@ -318,6 +322,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stderr, "UNVERIFIED: this prints the statement without checking it. Use `verify`.")
 		stdout.Write(b)
 		return 0
+
+	case "evolve":
+		return runEvolve(ctx, args, stdin, stdout, stderr)
 
 	case "mcp":
 		if err := mcp.Serve(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
