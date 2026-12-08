@@ -33,7 +33,9 @@ These cannot live in the repository; a repository admin applies them once.
 - Require a pull request, 1 approval, review from Code Owners, dismissal of
   stale approvals, resolved conversations.
 - Require status checks: `test (ubuntu-latest)`, `test (macos-latest)`,
-  `test (windows-latest)`, `lint`, `pr-title`, `dco`.
+  `test (windows-latest)`, `test (go.mod version)`, `lint`, `pr-title`,
+  `dco`. The `evidence` job is informative and not required: it refuses pull
+  requests that touch a protected path, which then need a maintainer.
 - Require branches to be up to date, linear history, signed commits.
 - Block force pushes and deletions. No bypass for admins.
 
@@ -55,6 +57,12 @@ These cannot live in the repository; a repository admin applies them once.
 - Changes to `internal/evidence`, `internal/policy`, `internal/runner` or
   `docs/spec/` need a maintainer who did not write them.
 - A change to the evidence format needs a spec change in the same PR.
+
+## Workflows
+
+Third-party actions are pinned to a commit, with the version in a comment;
+Dependabot proposes updates. Workflows get read-only permissions unless a
+job states otherwise.
 
 ## Releasing
 

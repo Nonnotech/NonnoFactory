@@ -10,10 +10,20 @@ contain breaking changes. The evidence bundle format is versioned separately
 
 ### Added
 
-- `nonnofactory doctor`, `demo`, `verify` and `version`.
-- Built-in pinned fixture with a real failing test and a deterministic
-  adapter that is labelled as such in evidence.
-- Evidence bundle format v0 (experimental): signed manifest, post-images,
-  check logs, offline verification, replay from trusted local policy.
-- Scope policy: allowed and protected paths enforced outside the worker.
+- `nonnofactory attest`: evidence about a commit in a local Git repository,
+  judged by the policy of the base commit.
+- `nonnofactory demo`: built-in pinned fixture with a real failing test and
+  a deterministic adapter that is labelled as such in evidence.
+- `nonnofactory verify`: offline verification, key pinning, required
+  isolation level, and replay from the verifier's own trusted source.
+- `nonnofactory doctor`, `inspect`, `runs`, `key`, `version`.
+- Evidence bundle format v0 (experimental): an in-toto Statement v1 in a
+  DSSE envelope signed with Ed25519, with post-images and check logs.
+- Policy file `nonnofactory.json`: checks, allowed and protected paths,
+  environment, container image.
+- Container isolation for checks: no network, single mount, dropped
+  capabilities, image pinned by digest.
+- Durable run journal: status survives a restart and a killed run is
+  reported as interrupted.
+- Timeouts kill the whole process tree; host paths are redacted from logs.
 - MCP stdio server with `doctor`, `demo_run` and `evidence_verify`.

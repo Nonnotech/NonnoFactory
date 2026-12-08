@@ -1,13 +1,13 @@
 # ADR-0001: Initial decisions
 
-Date: 2026-12-08 · Status: accepted
+Date: 2026-12-08 · Status: accepted; items 5, 7 and 8 superseded by ADR-0002
 
 ## Decisions
 
 1. **Language of the project is English.**
 2. **Licence: Apache-2.0.**
 3. **Go, standard library only, for the first slice.** No third-party
-   dependencies until one is needed (SQLite in NF-017).
+   dependencies until one is needed.
 4. **Snapshots are identified by a canonical tree digest**, not a Git commit,
    so that fixtures work without Git. Git commit identity is added for real
    repositories in NF-034.
@@ -18,7 +18,7 @@ Date: 2026-12-08 · Status: accepted
 7. **Isolation today is a temporary copy with a scrubbed environment**, and
    is documented as not being a security sandbox. Containers follow in NF-020.
 8. **Run state is in memory in the first slice.** Persistence, leases and
-   recovery are NF-017 to NF-019.
+   recovery follow.
 9. **MCP server ships early** (NF-036) so existing agents can call the same
    operations. It adds no authority over the CLI.
 10. **Git model:** trunk-based, squash merge, Conventional Commits, DCO,

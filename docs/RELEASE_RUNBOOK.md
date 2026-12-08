@@ -1,8 +1,7 @@
 # Release runbook
 
 Read this before touching release or deployment workflows. Steps marked
-**[F2]** or **[F4]** are not automated yet; until they are, a release is a
-tagged source release only.
+**[F4]** are not automated yet.
 
 ## Roles
 
@@ -25,11 +24,16 @@ tagged source release only.
 
 ## Build and attest
 
-1. Tag `vMAJOR.MINOR.PATCH` (annotated, signed) on the approved SHA.
-2. **[F2]** CI builds binaries for the support matrix from the tag, with
-   checksums and an SBOM.
-3. **[F4]** Artifacts are signed and carry build provenance. Verify both on a
-   clean machine before announcing.
+1. Tag `vMAJOR.MINOR.PATCH` (annotated, signed) on the approved SHA and push
+   the tag.
+2. The `Release` workflow tests, cross-compiles the binaries, writes
+   `SHA256SUMS`, records build provenance and opens a **draft** release.
+   This workflow has not been exercised yet; treat its first run as a
+   rehearsal and check every artifact by hand.
+3. On a clean machine: download an artifact, check it against `SHA256SUMS`,
+   and verify provenance with
+   `gh attestation verify <file> --repo Nonnotech/NonnoFactory`.
+4. Publish the draft only after the steps below pass.
 
 ## Verify delivery
 

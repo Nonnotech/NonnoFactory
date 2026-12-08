@@ -6,15 +6,16 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 Coding agents produce changes faster than people can trust them. NonnoFactory
-runs a change through a fixed flow and hands the reviewer a signed evidence
-bundle: the exact base, the exact candidate, the checks that failed before
-and passed after, and the policy that governed the run. The reviewer verifies
-it on their own machine, without trusting the agent or NonnoFactory.
+judges a change by rules the change cannot touch, and hands the reviewer a
+signed evidence bundle: the exact base, the exact candidate, the checks that
+ran on each, and the policy that governed the run. The reviewer verifies it
+on their own machine, without trusting the agent, the author or NonnoFactory.
 
-> **Pre-alpha.** Today this is a local proof on a built-in fixture. It does
-> not yet run on your repository or call a model. See [Status](#status).
+It does not matter who wrote the change. NonnoFactory works on commits.
 
-## Try it
+> **Pre-alpha.** The evidence format may still change. See [Status](#status).
+
+## Try it in a minute
 
 Requires Go 1.22 or newer.
 
@@ -29,20 +30,19 @@ nonnofactory demo
 DEMO: built-in fixture with a deterministic adapter. The checks are real; the fix is recorded data.
 task      Slugify must collapse runs of separators and trim the ends
 base      sha256:018dbef8…
-  base      check unit   FAIL (exit 1)
+  base      check unit     FAIL (exit 1)
 adapter   fixture/slugify (deterministic-fixture)
 candidate sha256:c6c123b1…
-  candidate check unit   PASS
-verdict   verified (fixture evidence)
+  candidate check unit     PASS
+verdict   verified (fixture evidence, process isolation)
 
-evidence  …/.nonnofactory/evidence/20261208T094651Z-355f08
-verify    nonnofactory verify "…" --trusted-key sha256:dd705c6a… --replay
+evidence  …/.nonnofactory/evidence/20261208T103227Z-9cd48f
+verify    nonnofactory verify "…" --trusted-key sha256:a78f7e5e… --replay
 ```
 
 The test really fails on the pinned base and really passes on the candidate.
-The fix itself is recorded data, and the evidence says so.
-
-Now check the evidence, then break it:
+The fix is recorded data, and the evidence says so. Now check it, then break
+it:
 
 ```sh
 nonnofactory verify <bundle> --trusted-key <key id> --replay   # accepted
@@ -50,39 +50,85 @@ echo "// tampered" >> <bundle>/files/slug.go
 nonnofactory verify <bundle>                                   # REJECTED
 ```
 
+## Use it on your repository
+
+1. Add a policy, `nonnofactory.json`, and commit it:
+
+   ```json
+   {
+     "allowed_paths": ["**"],
+     "protected_paths": ["tests/", ".github/"],
+     "checks": [
+       { "id": "test", "argv": ["go", "test", "./..."], "timeout_seconds": 900 }
+     ]
+   }
+   ```
+
+2. Let anyone — you, a colleague, an agent — commit a change on a branch.
+
+3. Produce evidence about that commit:
+
+   ```sh
+   nonnofactory attest --base main --candidate my-branch
+   ```
+
+   The checks run on a snapshot of the base commit and of the candidate
+   commit. The policy is read **from the base**, so the change cannot relax
+   the checks that judge it, edit a protected test, or widen its own scope;
+   such a change is refused and no evidence is written.
+
+4. The reviewer verifies, and can re-run everything from their own clone:
+
+   ```sh
+   nonnofactory verify <bundle> --trusted-key <key id> --replay --repo .
+   ```
+
+For code you do not trust, add an `image` to the policy and pass
+`--isolation container`: each check then runs in a fresh container with no
+network, only the snapshot mounted, and none of your environment. Details in
+[docs/POLICY.md](docs/POLICY.md).
+
 ## How it works
 
 ```mermaid
 flowchart LR
-    T[Task + exact base] --> R[Base checks<br/>must fail]
-    R --> W[Worker<br/>untrusted]
+    T[Task + exact base] --> R[Base checks]
+    R --> W[Change<br/>untrusted]
     W --> G[Scope gate]
     G --> F[Frozen candidate]
-    F --> V[Independent checks<br/>trusted commands]
+    F --> V[Independent checks<br/>trusted policy]
     V --> E[Signed evidence]
 ```
 
-- **The worker never grades itself.** Checks run on a frozen copy of the
-  candidate, with commands that come from trusted policy.
-- **Scope is enforced outside the worker.** A change that touches a test or
-  any path outside the allowed set is rejected and produces no evidence.
-- **Evidence is portable.** A bundle is a directory with a manifest,
-  post-images, logs and an Ed25519 signature. The format is
-  [specified](docs/spec/evidence-v0.md) so other tools can read and write it.
-- **Replay does not trust the bundle.** It rebuilds the candidate from a
-  trusted base and runs commands from local policy, never from the bundle.
+- **The change never grades itself.** Checks run on a frozen snapshot, with
+  commands that come from trusted policy.
+- **Scope is enforced from outside.** Touching a protected path, or the
+  policy file, is refused.
+- **Evidence is a standard attestation.** An
+  [in-toto](https://in-toto.io) Statement in a
+  [DSSE](https://github.com/secure-systems-lab/dsse) envelope, signed with
+  Ed25519, next to the post-images and logs. The format is
+  [specified](docs/spec/evidence-v0.md).
+- **It says what it proves.** A check that failed on the base and passes on
+  the candidate is a fix. Checks that pass on both show no regression, and
+  the evidence does not claim more.
+- **Replay does not trust the bundle.** It rebuilds both trees from your own
+  copy and takes commands from your policy, never from the bundle.
+- **Nothing is lost silently.** Every run is journaled; a run whose process
+  died shows up as interrupted in `nonnofactory runs`, and leaves no bundle.
 
 ## Use it from an agent (MCP)
 
-`nonnofactory mcp` serves the same operations over the
+`nonnofactory mcp` serves `doctor`, `demo_run` and `evidence_verify` over the
 [Model Context Protocol](https://modelcontextprotocol.io) on stdio:
 
 ```json
 { "mcpServers": { "nonnofactory": { "command": "nonnofactory", "args": ["mcp"] } } }
 ```
 
-Tools: `doctor`, `demo_run`, `evidence_verify`. The server has no authority
-the CLI does not have. Details in [docs/MCP.md](docs/MCP.md).
+An agent can check evidence. It cannot produce evidence about a repository
+through MCP, because that would let it choose the commands that judge its
+own work. Details in [docs/MCP.md](docs/MCP.md).
 
 ## Status
 
@@ -91,30 +137,33 @@ Updated only from acceptance cases that were executed. Cases are defined in
 
 | Capability | State |
 | --- | --- |
-| Red → green on a pinned fixture, from the CLI (AT-01) | Works |
-| Offline verification of a bundle (AT-02) | Works |
-| Tampered or dishonest bundle rejected (AT-03, AT-10, AT-11) | Works |
+| Red → green on a pinned fixture (AT-01) | Works |
+| Evidence about a commit in your own repository | Works for repositories without symbolic links or submodules |
+| Offline verification, tampered or dishonest bundles rejected (AT-02, AT-03, AT-10, AT-11) | Works |
 | Out-of-scope change rejected, no evidence written (AT-08) | Works |
-| Host secrets kept out of the check environment (AT-12) | Environment only; no sandbox yet |
+| Container isolation: no network, single mount, no host environment (AT-12) | Works with Docker |
+| Run status survives restart; killed run is reported, leaves no bundle (AT-04, AT-09) | Works |
 | MCP server | Works for the three tools above |
-| Persisted runs, recovery after a crash (AT-04–07, AT-09) | Not started |
-| Container isolation | Not started |
-| Runs on your own repository, with a real model | Not started |
+| Resuming an interrupted run; leases and fencing (AT-05, AT-07) | Not started |
+| A coding agent or model as the worker | Not started |
+| Secret-pattern redaction in logs | Not started; host paths are redacted |
+| Release binaries | Workflow written, not yet run |
 | GitHub App and Draft PRs | Not started |
 
-Developed and tested on Windows (amd64). CI is configured to run the suite
-on Linux, macOS and Windows; the badge above shows the current result.
+The test suite passes on Windows and Linux (amd64). macOS is covered by CI
+only; the badge above shows the current result.
 
-**Isolation today is not a sandbox.** Checks run in a temporary copy with a
-scrubbed environment, but a hostile test could still read your files or use
-the network. Until container isolation lands, only run code you trust.
+**Process isolation, the default, is not a sandbox.** A hostile check can
+read your files and use the network. Use container isolation for code you do
+not trust.
 
 ## Documentation
 
 - [Vision and principles](docs/VISION.md)
-- [Roadmap](docs/ROADMAP.md)
+- [Policy: what judges a change](docs/POLICY.md)
 - [Architecture and trust boundaries](docs/ARCHITECTURE.md)
 - [Evidence bundle specification](docs/spec/evidence-v0.md)
+- [Roadmap](docs/ROADMAP.md)
 - [Benchmark protocol](docs/BENCHMARK.md)
 
 ## Contributing

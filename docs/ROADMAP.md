@@ -23,15 +23,15 @@ labelled deterministic. The verifier really runs the test.
 
 ## Scope and architecture decisions
 
-1. **Local first.** Go CLI and core, SQLite on local disk, one isolated
-   worker per attempt. A control service with PostgreSQL arrives for team use
+1. **Local first.** Go CLI and core, run state in plain files on local disk,
+   one isolated worker per attempt. A control service with PostgreSQL arrives for team use
    under the same run and evidence contracts.
-2. **One product flow.** `task → plan → implement → independent checks →
-   evidence → approval/publish`. The first real model is one API model behind
-   a narrow native harness; a second adapter gets a published capability
-   matrix.
-3. **Minimal native format.** One versioned YAML workflow with strict
-   validation.
+2. **One product flow.** `task → change → independent checks → evidence →
+   approval/publish`. It starts by judging commits that already exist, from
+   any author or agent. Driving a model directly comes next, behind the same
+   adapter contract.
+3. **Minimal native format.** One policy file with strict validation, and a
+   standard attestation (in-toto and DSSE) as output.
 4. **Verification lives outside the agent's workspace.** See
    [ARCHITECTURE.md](ARCHITECTURE.md).
 5. **Publishing follows permissions.** The runner is restricted; the control

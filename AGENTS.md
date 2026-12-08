@@ -8,16 +8,19 @@ version for agents working in this repository.
 ```sh
 gofmt -l cmd internal          # must print nothing
 go vet ./...
-go test ./...                  # integration tests run `go test` on a fixture; allow a minute
+go test ./...                  # integration tests run real checks; allow two minutes
 go run ./cmd/nonnofactory demo
+go run ./cmd/nonnofactory attest --base HEAD~1 --candidate HEAD   # this repo judged by its own policy
 ```
 
 ## Layout
 
 - `cmd/nonnofactory` — CLI entry point. Thin; logic lives in `internal/app`.
 - `internal/app` — operations shared by the CLI and the MCP server.
-- `internal/factory` — the flow. `internal/evidence` — bundle format and verifier.
-- `internal/policy`, `internal/runner`, `internal/workspace` — trusted core.
+- `internal/factory` — the flow, `attest`, replay. `internal/evidence` — bundle format and verifier.
+- `internal/policy`, `internal/runner`, `internal/workspace`, `internal/gitsrc` — trusted core.
+- `internal/runlog` — durable run journal. `internal/mcp` — MCP server.
+- `nonnofactory.json` — the policy this repository is judged by.
 - `internal/fixture/testdata` — pinned fixtures. Changing a byte changes the pin.
 - `docs/spec/evidence-v0.md` — the normative bundle format.
 - `docs/plan/backlog.csv`, `docs/plan/acceptance.csv` — work items and acceptance cases.
@@ -27,7 +30,8 @@ go run ./cmd/nonnofactory demo
 1. Take work from the first `todo` backlog row whose dependencies are `done`.
    Keep a change proportional to one row.
 2. Never weaken a trust boundary: no command, path scope or permission may
-   come from repository content, task text, model output or a bundle.
+   come from a candidate, task text, model output, a bundle or an MCP client.
+   Do not add MCP tools that take a repository, a policy or a command.
 3. Do not report a check as passed unless it ran on the exact tree named.
    Failed, timed out, skipped and never-run are different results.
 4. Fixture data stays labelled as fixture data, in code and in docs.

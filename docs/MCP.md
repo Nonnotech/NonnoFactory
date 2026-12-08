@@ -24,17 +24,29 @@ For example, with Claude Code: `claude mcp add nonnofactory -- nonnofactory mcp`
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `doctor` | none | Environment report; error if the demo cannot run |
-| `demo_run` | `out_dir` (optional) | Runs the fixture flow, returns the log, bundle path and key id |
-| `evidence_verify` | `bundle_dir`, `trusted_key` (optional), `replay` (optional) | Verification report; error with the rejection reason |
+| `demo_run` | `out_dir`, `isolation` (both optional) | Runs the fixture flow, returns the log, bundle path and key id |
+| `evidence_verify` | `bundle_dir`, `trusted_key`, `require_isolation`, `replay` (all but the first optional) | Verification report; error with the rejection reason |
 
 Tool results are text. `isError` is true when a check failed or a bundle was
 rejected.
 
+## What is deliberately missing
+
+There is no `attest` tool and `evidence_verify` replays fixture bundles
+only. Attesting or replaying a repository runs the commands of a policy, and
+over MCP the client would pick the repository, the base commit and therefore
+the policy. An agent could then choose the commands that judge its own work.
+Run `nonnofactory attest` from the CLI or from CI, where a person or a
+pipeline you control chooses the base.
+
+An agent can still do the useful half: verify evidence that someone else
+produced, and report the result.
+
 ## Security properties
 
-- The server calls the same functions as the CLI and has no other authority.
-- No tool accepts a command, an argv or a policy. Unknown arguments and
-  unknown tools are refused.
+- The server calls the same functions as the CLI.
+- No tool accepts a command, an argv, a policy or a repository. Unknown
+  arguments and unknown tools are refused.
 - `demo_run` output is fixture evidence and says so. An agent must not
   present it as evidence about a real repository.
 - The server only writes protocol messages to stdout.

@@ -1,139 +1,159 @@
 # Architecture and contracts
 
-Status legend used in this document: **[now]** implemented and tested in this
-repository, **[F1]…[F4]** planned for that gate in the [roadmap](ROADMAP.md).
-If this document and the code disagree, the code and its tests win; open an
-issue.
+Status legend: **[now]** implemented and tested in this repository,
+**[F1]…[F4]** planned for that gate in the [roadmap](ROADMAP.md). If this
+document and the code disagree, the code and its tests win; open an issue.
 
 ## One product flow
 
 ```mermaid
 flowchart LR
-    T[Task + exact base revision] --> S[Snapshot]
-    S --> R[Base checks<br/>expected: fail]
-    S --> W[Worker + adapter<br/>untrusted]
+    T[Task + exact base] --> S[Snapshot]
+    S --> R[Base checks]
+    S --> W[Worker<br/>untrusted]
     W --> G[Scope gate<br/>allowed / protected paths]
     G --> F[Frozen candidate<br/>tree digest]
-    F --> V[Independent verifier<br/>trusted profile]
-    V --> E[Signed evidence bundle]
+    F --> V[Independent checks<br/>trusted policy]
+    V --> E[Signed evidence<br/>in-toto + DSSE]
     E --> A[Approval bound to exact candidate]
     A --> P[Publisher<br/>Draft PR]
 ```
 
-`task → snapshot → implement → independent checks → evidence → approval → publish`
+Two entry points use this flow today:
+
+- `demo` — a built-in fixture and a recorded fix, to show the flow.
+- `attest` — two commits of your own repository. The candidate commit is the
+  proposal; it does not matter whether a person or an agent wrote it.
 
 ## Trust boundaries
 
 | Zone | Trusted? | Holds | Never holds |
 | --- | --- | --- | --- |
-| Policy (profile, scope, expected checks) | Yes | Command argv, timeouts, allowed and protected paths | Anything derived from the repo, the issue or a model |
-| Orchestrator / run store | Yes | Run state, leases, outbox | Model credentials in logs |
-| Worker + adapter | **No** | A writable copy of one repository | Publish tokens, signing keys, host paths |
-| Verifier | Yes, independent of worker | A frozen copy of the candidate, trusted profile | The worker's workspace or its claims |
+| Policy | Yes | Command argv, timeouts, allowed and protected paths, image | Anything from the candidate, the task or a model |
+| Orchestrator and run journal | Yes | Run state | Credentials in logs |
+| Worker / candidate | **No** | A copy of one repository | Publish tokens, signing keys |
+| Verifier | Yes, independent of the worker | A frozen copy of the candidate, trusted policy | The worker's workspace or its claims |
 | Signer | Yes | Private signing key | — |
-| Publisher [F3] | Yes | Scoped repo credentials | Ability to publish anything but the approved SHA |
+| Publisher [F3] | Yes | Scoped repo credentials | Ability to publish anything but the approved commit |
 | Model gateway [F2] | Yes | Provider keys, budget caps | — |
 
-Rules that follow:
+Rules that follow, each enforced by tests:
 
-- Repository content, issue text, test output and model output are **data**.
-  They can never widen scope, add commands or grant publish rights.
-- Every action requested by a worker is checked against policy outside the
-  model.
-- The verifier never executes a command taken from an evidence bundle or
-  from the workspace. Commands come from trusted policy only.
+- Repository content, task text, check output and model output are **data**.
+  They cannot widen scope, add commands or grant rights.
+- **Policy comes from the base, never from the candidate.** For a repository
+  it is `nonnofactory.json` as of the base commit, or a file the operator
+  names. A policy file in the repository is protected from the candidate
+  automatically. See [POLICY.md](POLICY.md).
+- A check result is attributed only to the tree digest it ran on.
+- The verifier never executes a command taken from an evidence bundle.
+- Revisions and commit ids are validated before they reach Git, so they
+  cannot be read as options.
 
 ## Components
 
 | Package | Responsibility | Status |
 | --- | --- | --- |
-| `cmd/nonnofactory` | CLI: `doctor`, `demo`, `verify`, `mcp`, `version` | now |
-| `internal/workspace` | Copy a tree, compute the canonical tree digest | now |
-| `internal/policy` | Policy type, digest, path scope rules | now |
-| `internal/runner` | Run one trusted argv with timeout, bounded output, scrubbed env | now |
-| `internal/adapter` | Typed adapter contract; deterministic fixture adapter | now |
-| `internal/fixture` | Embedded pinned fixtures | now |
-| `internal/evidence` | Bundle writer, signer, offline verifier | now |
-| `internal/factory` | The flow above, end to end; replay | now |
-| `internal/mcp` | MCP stdio server exposing the same operations | now |
-| run store (SQLite), leases, recovery | Durable run state | F1 |
-| container isolation | Pinned image, no network, single mount | F1 |
-| model gateway + native harness | One API model, budget and tool limits | F2 |
-| control service (PostgreSQL), GitHub App, publisher | Team beta | F3 |
+| `cmd/nonnofactory` | CLI | now |
+| `internal/app` | Operations shared by the CLI and the MCP server | now |
+| `internal/factory` | The flow, `attest`, replay | now |
+| `internal/evidence` | Bundle writer, DSSE signing, offline verifier | now |
+| `internal/policy` | Policy file, digest, path scope rules | now |
+| `internal/runner` | One trusted command as a host process or in a container | now |
+| `internal/workspace` | Tree copy and canonical tree digest | now |
+| `internal/gitsrc` | Exact commits out of a local repository | now |
+| `internal/runlog` | Durable run journal with heartbeat | now |
+| `internal/fixture`, `internal/adapter` | Built-in fixture, adapter contract | now |
+| `internal/mcp` | MCP stdio server | now |
+| resumable attempts with leases and fencing | Continue an interrupted run | F1 |
+| model gateway and agent worker | One API model, budget and tool limits | F2 |
+| control service, GitHub App, publisher | Team use | F3 |
 
-## Isolation: what is and is not provided today
+## Isolation
 
-**[now]** Each phase runs in its own fresh temporary directory containing only
-a copy of the tree. Checks run with an allow-listed environment, `GOPROXY=off`,
-`GOWORK=off`, a private build cache, a timeout and a cap on captured output.
-This protects the *evidence* from a sloppy worker. It is **not** a security
-sandbox: a hostile test can still read the host filesystem and use the
-network. Only run repositories you trust until F1 container isolation lands.
+| | Process (default) | Container |
+| --- | --- | --- |
+| File system | Fresh copy of the tree; host files still readable | Only the copy is mounted |
+| Network | Available | None, unless policy allows it |
+| Host environment | Allow-list; credentials dropped | Nothing passed in |
+| Privileges | Those of the user | All capabilities dropped, no new privileges |
+| On timeout | Whole process tree killed | Container killed |
+| Needs | Nothing | Docker, image pinned by digest |
 
-**[F1]** Pinned container image, no network by default, only the working copy
-mounted, CPU/memory/pids limits. **[F4]** Egress policy and network separation
-for the self-hosted service.
+**Process isolation is not a sandbox.** It keeps evidence honest against a
+careless worker; it does not contain hostile code. Use container isolation
+for code you do not trust, and require it when verifying
+(`--require-isolation container`). The isolation used is recorded in the
+evidence. Per-check resource limits and egress policy are planned [F4].
+
+Check logs are redacted before they are stored: the run directory, the
+cache, the temp directory and the home directory are replaced by
+placeholders, so sharing a bundle does not disclose the layout of the
+machine that produced it. Secret-pattern redaction is planned [F2].
 
 ## Adapter contract
 
 ```go
 type Adapter interface {
     Info() Info                                              // name, kind, model
-    Propose(ctx context.Context, t Task, dir string) error  // edit files under dir
+    Propose(ctx context.Context, t Task, dir string) error  // change files under dir
 }
 ```
 
-An adapter may only modify files under `dir`. Whatever it does, the scope gate
-compares the resulting tree with the base and rejects changes outside
-`allowed_paths` or inside `protected_paths`. `Info().Kind` is recorded in the
-evidence; the kind `deterministic-fixture` forces `evidence_class: "fixture"`.
-A real-model adapter in F2 uses this same contract.
+Whatever an adapter does, the scope gate compares the resulting tree with
+the base and rejects changes outside `allowed_paths` or inside
+`protected_paths`. `Info().Kind` is recorded in the evidence; the kind
+`deterministic-fixture` forces `evidence_class: "fixture"`. A model-backed
+adapter in F2 uses this same contract.
 
 ## Run states
 
 ```mermaid
 stateDiagram-v2
-    [*] --> created
-    created --> base_checked
-    base_checked --> proposed
-    proposed --> rejected: scope violation
-    proposed --> frozen
-    frozen --> verified: all expected checks pass
-    frozen --> failed: any check fails / missing / timeout
+    [*] --> running
+    running --> verified: all expected checks pass
+    running --> failed: a check fails, is missing or times out
+    running --> rejected: scope violation
+    running --> cancelled: stopped by the operator
+    running --> error: could not complete
+    running --> interrupted: worker stopped renewing
     verified --> approved: F3
     approved --> published: F3
-    created --> cancelled
-    proposed --> cancelled
 ```
 
-**[now]** States are held in memory for one process; a crashed run leaves no
-bundle and therefore no verified status. **[F1]** States are persisted in
-SQLite; each attempt owns a lease with a fencing token so that a stale or
-cancelled attempt cannot complete a run (AT-04, AT-05, AT-06, AT-09).
+**[now]** Every run is recorded in a journal under the state directory, one
+atomically replaced file per run. A running process renews its record on a
+heartbeat; a record still marked running that has not been renewed is shown
+as `interrupted`. The first terminal status wins. A bundle is written to a
+temporary directory and renamed into place, so an interrupted run leaves no
+bundle (AT-04, AT-09). `nonnofactory runs` lists them.
+
+**[F1]** Resuming an interrupted run from its last completed step, with a
+lease and fencing token per attempt so that a stale attempt cannot complete
+a run a newer attempt owns (AT-05, AT-07).
 
 ## Side effects [F3]
 
 Every external write (create branch, open Draft PR) is a durable operation
 with a stable key. On an uncertain response the publisher reads back from the
 provider before retrying. An approval names repo, action, exact candidate
-SHA, policy digest and evidence digest; a change to any of them expires it
-(AT-16…AT-20).
+commit, policy digest and evidence digest; a change to any of them expires
+it (AT-16…AT-20).
 
 ## Evidence
 
-The bundle format is specified in [spec/evidence-v0.md](spec/evidence-v0.md).
-It is the earliest candidate for adoption independent of this engine, and it
-is versioned separately from the CLI.
+Specified in [spec/evidence-v0.md](spec/evidence-v0.md): an in-toto
+Statement in a DSSE envelope, so the signature and the subjects can be read
+by tools that know nothing about this project. The format is versioned
+separately from the CLI.
 
 ## MCP
 
-`nonnofactory mcp` speaks the Model Context Protocol over stdio so any
-MCP-capable agent can call NonnoFactory. The server is a thin shell over the
-same functions as the CLI: it has no additional authority, takes no commands
-to execute from the client, and returns the same results. Tools today:
-`doctor`, `demo_run`, `evidence_verify`. See [MCP.md](MCP.md).
+`nonnofactory mcp` exposes `doctor`, `demo_run` and `evidence_verify` over
+the Model Context Protocol. It deliberately does **not** expose `attest` or
+replay of a repository bundle: both run commands from a policy, and over MCP
+the client would be choosing that policy. See [MCP.md](MCP.md).
 
 ## Decisions
 
-Architecture decisions are recorded in [adr/](adr/). Deviations found during
-implementation are resolved there with scope and evidence.
+Architecture decisions are recorded in [adr/](adr/).
