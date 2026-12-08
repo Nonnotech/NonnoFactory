@@ -29,6 +29,15 @@ func TestExitCodes(t *testing.T) {
 	if code, _, _ := cli(t, "attest", "--base", "x"); code != 2 {
 		t.Errorf("attest without a candidate: code %d", code)
 	}
+	if code, _, _ := cli(t, "run", "--task", "x"); code != 2 {
+		t.Errorf("run without a command: code %d", code)
+	}
+	if code, _, _ := cli(t, "run", "--", "true"); code != 2 {
+		t.Errorf("run without a task: code %d", code)
+	}
+	if code, _, _ := cli(t, "apply"); code != 2 {
+		t.Errorf("apply without a bundle: code %d", code)
+	}
 	if code, out, _ := cli(t, "key"); code != 0 || !strings.HasPrefix(out, "sha256:") {
 		t.Errorf("key: code %d, out %q", code, out)
 	}

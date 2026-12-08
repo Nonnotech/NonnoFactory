@@ -72,6 +72,15 @@ A verifier can insist on it: `nonnofactory verify BUNDLE --require-isolation con
 
 ## Not supported yet
 
-Symbolic links and submodules in the repository, per-check resource limits,
-and running a coding agent as the worker. `attest` judges a commit that
-already exists, whoever wrote it.
+Symbolic links and submodules in the repository, and per-check resource
+limits.
+
+## A command as the worker
+
+`nonnofactory run --task TEXT -- COMMAND` runs COMMAND in a private copy of
+the base commit and then applies this same policy to what it leaves behind.
+The command is not part of the policy and is not trusted: it is chosen by
+whoever starts the run, it runs as a host process with a minimal environment
+plus the variables named in `--pass-env`, and its output is stored redacted
+as `worker.log`. The checks that judge its work can still run in a
+container.

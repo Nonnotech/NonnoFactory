@@ -163,3 +163,98 @@ func untar(r io.Reader, dst string) error {
 		}
 	}
 }
+
+// FileChange is one path to write or remove when building a commit.
+type FileChange struct {
+	Path    string
+	Deleted bool
+	Content []byte
+}
+
+var modeRE = regexp.MustCompile(`^(100644|100755) `)
+
+// CommitChanges creates a commit whose parent is base and whose tree is the
+// tree of base with the given changes applied. It works on a private index,
+// so the working tree, the index and HEAD of the repository are untouched.
+// Nothing refers to the new commit until the caller creates a branch.
+func CommitChanges(ctx context.Context, repo, base string, changes []FileChange, message string) (string, error) {
+	if !ValidSHA(base) {
+		return "", fmt.Errorf("invalid commit id %q", base)
+	}
+	index, err := os.CreateTemp("", "nonnofactory-index-")
+	if err != nil {
+		return "", err
+	}
+	index.Close()
+	os.Remove(index.Name()) // git wants to create it
+	defer os.Remove(index.Name())
+	abs, err := filepath.Abs(index.Name())
+	if err != nil {
+		return "", err
+	}
+	g := func(stdin []byte, args ...string) (string, error) {
+		cmd := git(ctx, repo, args...)
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+abs)
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		out, err := run(cmd)
+		return strings.TrimSpace(string(out)), err
+	}
+	if _, err := g(nil, "read-tree", base); err != nil {
+		return "", err
+	}
+	for _, c := range changes {
+		if err := policy.ValidRelPath(c.Path); err != nil {
+			return "", err
+		}
+		if c.Deleted {
+			if _, err := g(nil, "update-index", "--force-remove", "--", c.Path); err != nil {
+				return "", err
+			}
+			continue
+		}
+		// Keep the mode of an existing file, in particular its executable bit.
+		mode := "100644"
+		if entry, _ := g(nil, "ls-files", "--stage", "--", c.Path); modeRE.MatchString(entry) {
+			mode = entry[:6]
+		}
+		blob, err := g(c.Content, "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		if _, err := g(nil, "update-index", "--add", "--cacheinfo", mode+","+blob+","+c.Path); err != nil {
+			return "", err
+		}
+	}
+	tree, err := g(nil, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	commit, err := g([]byte(message), "commit-tree", tree, "-p", base)
+	if err != nil {
+		return "", fmt.Errorf("%w (is user.name and user.email configured?)", err)
+	}
+	if !ValidSHA(commit) {
+		return "", fmt.Errorf("unexpected object name %q", commit)
+	}
+	return commit, nil
+}
+
+// CreateBranch makes a new branch point at commit. It fails if the branch
+// exists.
+func CreateBranch(ctx context.Context, repo, name, commit string) error {
+	if !ValidSHA(commit) {
+		return fmt.Errorf("invalid commit id %q", commit)
+	}
+	if name == "" || strings.HasPrefix(name, "-") {
+		return fmt.Errorf("invalid branch name %q", name)
+	}
+	if _, err := run(git(ctx, repo, "check-ref-format", "--branch", name)); err != nil {
+		return fmt.Errorf("invalid branch name %q", name)
+	}
+	if _, err := run(git(ctx, repo, "branch", "--", name, commit)); err != nil {
+		return err
+	}
+	return nil
+}

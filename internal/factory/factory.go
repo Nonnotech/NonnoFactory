@@ -93,7 +93,7 @@ type checked struct {
 
 // redact removes host-specific paths from captured output so that evidence
 // can be shared without disclosing the layout of the machine it ran on.
-func redact(out []byte, replacements ...[2]string) []byte {
+func redactPaths(out []byte, replacements ...[2]string) []byte {
 	for _, r := range replacements {
 		if r[0] == "" {
 			continue
@@ -148,7 +148,7 @@ func verifyTree(ctx context.Context, c Common, work, src, tree, phase string, po
 			return out, err // interrupted by the operator: not a check result
 		}
 		logPath := fmt.Sprintf("checks/%s-%s.log", phase, check.ID)
-		out.logs[logPath] = redact(res.Output,
+		out.logs[logPath] = storedLog(res.Output, nil,
 			[2]string{dir, "<workdir>"}, [2]string{work, "<run>"}, [2]string{cache, "<cache>"},
 			[2]string{os.TempDir(), "<tmp>"}, [2]string{home, "<home>"})
 		r := evidence.CheckResult{
@@ -392,8 +392,28 @@ func execute(ctx context.Context, j job, runID string) (*Result, error) {
 	}
 	info := j.adapter.Info()
 	fmt.Fprintf(j.Log, "adapter   %s (%s)\n", info.Name, info.Kind)
-	if err := j.adapter.Propose(ctx, adapter.Task{ID: j.task.ID, Title: j.task.Title}, workerDir); err != nil {
-		return nil, fmt.Errorf("adapter: %w", err)
+	proposeErr := j.adapter.Propose(ctx, adapter.Task{ID: j.task.ID, Title: j.task.Title}, workerDir)
+	var workerLog []byte
+	if l, ok := j.adapter.(interface{ Log() ([]byte, []string) }); ok {
+		out, secrets := l.Log()
+		home, _ := os.UserHomeDir()
+		workerLog = storedLog(out, secrets, [2]string{workerDir, "<workdir>"}, [2]string{work, "<run>"},
+			[2]string{os.TempDir(), "<tmp>"}, [2]string{home, "<home>"})
+	}
+	if proposeErr != nil {
+		if len(workerLog) > 0 {
+			tail := workerLog
+			if len(tail) > 2000 {
+				tail = tail[len(tail)-2000:]
+			}
+			return nil, fmt.Errorf("adapter: %w\n%s", proposeErr, tail)
+		}
+		return nil, fmt.Errorf("adapter: %w", proposeErr)
+	}
+	// The worker ran with access to this machine. Make sure it left the base
+	// snapshot alone before anything is derived from it.
+	if after, err := workspace.Digest(baseDir); err != nil || after != baseTree {
+		return nil, errors.New("the base snapshot changed while the worker ran")
 	}
 
 	// 4. Scope gate.
@@ -445,6 +465,9 @@ func execute(ctx context.Context, j job, runID string) (*Result, error) {
 		diff += evidence.UnifiedDiff(c.Path, before, after)
 	}
 	files["change.diff"] = []byte(diff)
+	if workerLog != nil {
+		files["worker.log"] = workerLog
+	}
 	for p, b := range base.logs {
 		files[p] = b
 	}
@@ -524,31 +547,8 @@ func Replay(ctx context.Context, bundleDir string, m *evidence.Manifest, o Repla
 		if err := fx.Materialize(baseDir); err != nil {
 			return err
 		}
-		// Rebuild the candidate from the trusted base plus the post-images.
-		if err := workspace.Copy(baseDir, dir); err != nil {
+		if err := overlay(baseDir, dir, bundleDir, m, pol); err != nil {
 			return err
-		}
-		for _, c := range m.Candidate.Changes {
-			if err := pol.PathAllowed(c.Path); err != nil {
-				return err
-			}
-			target := filepath.Join(dir, filepath.FromSlash(c.Path))
-			if c.Status == "deleted" {
-				if err := os.Remove(target); err != nil {
-					return err
-				}
-				continue
-			}
-			b, err := os.ReadFile(filepath.Join(bundleDir, "files", filepath.FromSlash(c.Path)))
-			if err != nil {
-				return err
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(target, b, 0o644); err != nil {
-				return err
-			}
 		}
 	case "git":
 		if o.Repo == "" {
@@ -560,7 +560,14 @@ func Replay(ctx context.Context, bundleDir string, m *evidence.Manifest, o Repla
 		if err := gitsrc.Export(ctx, o.Repo, m.Source.GitCommit, baseDir); err != nil {
 			return err
 		}
-		if err := gitsrc.Export(ctx, o.Repo, m.Candidate.GitCommit, dir); err != nil {
+		if m.Candidate.GitCommit != "" {
+			err = gitsrc.Export(ctx, o.Repo, m.Candidate.GitCommit, dir)
+		} else {
+			// The candidate was never a commit: rebuild it from the trusted
+			// base commit plus the post-images.
+			err = overlay(baseDir, dir, bundleDir, m, pol)
+		}
+		if err != nil {
 			return err
 		}
 	default:
@@ -594,6 +601,37 @@ func Replay(ctx context.Context, bundleDir string, m *evidence.Manifest, o Repla
 	}
 	if passed := allPassed(got.results); passed != (m.Verdict == evidence.VerdictVerified) {
 		return fmt.Errorf("replay disagrees with the bundle: checks passed=%v, verdict=%s", passed, m.Verdict)
+	}
+	return nil
+}
+
+// overlay rebuilds a candidate in dir from a trusted base and the
+// post-images of a bundle, refusing any path outside the policy scope.
+func overlay(baseDir, dir, bundleDir string, m *evidence.Manifest, pol policy.Policy) error {
+	if err := workspace.Copy(baseDir, dir); err != nil {
+		return err
+	}
+	for _, c := range m.Candidate.Changes {
+		if err := pol.PathAllowed(c.Path); err != nil {
+			return err
+		}
+		target := filepath.Join(dir, filepath.FromSlash(c.Path))
+		if c.Status == "deleted" {
+			if err := os.Remove(target); err != nil {
+				return err
+			}
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(bundleDir, "files", filepath.FromSlash(c.Path)))
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, b, 0o644); err != nil {
+			return err
+		}
 	}
 	return nil
 }

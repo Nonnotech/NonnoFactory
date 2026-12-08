@@ -12,6 +12,11 @@ contain breaking changes. The evidence bundle format is versioned separately
 
 - `nonnofactory attest`: evidence about a commit in a local Git repository,
   judged by the policy of the base commit.
+- `nonnofactory run`: a command, typically a coding agent, changes a private
+  copy of the base commit; the result is judged like a commit.
+- `nonnofactory apply`: put a verified candidate on a new branch as one
+  commit that is checked to match the evidence.
+- Credentials are redacted from stored logs.
 - `nonnofactory demo`: built-in pinned fixture with a real failing test and
   a deterministic adapter that is labelled as such in evidence.
 - `nonnofactory verify`: offline verification, key pinning, required

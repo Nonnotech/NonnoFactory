@@ -43,6 +43,9 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	if mode := os.Getenv("FACTORY_HELPER_AGENT"); mode != "" {
+		os.Exit(agentMain(mode)) // this binary is being run as a fake agent
+	}
 	code := m.Run()
 	os.RemoveAll(cacheDir())
 	os.RemoveAll(sharedDir)

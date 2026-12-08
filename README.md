@@ -11,7 +11,8 @@ signed evidence bundle: the exact base, the exact candidate, the checks that
 ran on each, and the policy that governed the run. The reviewer verifies it
 on their own machine, without trusting the agent, the author or NonnoFactory.
 
-It does not matter who wrote the change. NonnoFactory works on commits.
+It works two ways: judge a commit that already exists, whoever wrote it, or
+hand a task to your coding agent and judge what comes back.
 
 > **Pre-alpha.** The evidence format may still change. See [Status](#status).
 
@@ -83,6 +84,23 @@ nonnofactory verify <bundle>                                   # REJECTED
    nonnofactory verify <bundle> --trusted-key <key id> --replay --repo .
    ```
 
+### Or start from a task
+
+```sh
+nonnofactory run --task "Slugify must collapse repeated separators" \
+  --pass-env ANTHROPIC_API_KEY -- claude -p "$(cat issue.md)"
+nonnofactory apply <bundle> --branch fix/slugify
+```
+
+`run` gives the command a private copy of the base commit and a minimal
+environment: nothing from your shell except the variables you name. The task
+is also available to it as `NONNOFACTORY_TASK` and `NONNOFACTORY_TASK_FILE`.
+Whatever it leaves behind is judged exactly like a commit. An agent that
+edits a protected test to make it pass gets no evidence at all. `apply` puts
+the verified result on a new branch as one commit and confirms that the
+commit is byte-for-byte the candidate that was judged. Your working tree is
+never touched. Any command works; nothing here is specific to one agent.
+
 For code you do not trust, add an `image` to the policy and pass
 `--isolation container`: each check then runs in a fresh container with no
 network, only the snapshot mounted, and none of your environment. Details in
@@ -114,6 +132,8 @@ flowchart LR
   the evidence does not claim more.
 - **Replay does not trust the bundle.** It rebuilds both trees from your own
   copy and takes commands from your policy, never from the bundle.
+- **Logs are safe to share.** Host paths and recognisable credentials are
+  removed before anything is stored.
 - **Nothing is lost silently.** Every run is journaled; a run whose process
   died shows up as interrupted in `nonnofactory runs`, and leaves no bundle.
 
@@ -145,8 +165,9 @@ Updated only from acceptance cases that were executed. Cases are defined in
 | Run status survives restart; killed run is reported, leaves no bundle (AT-04, AT-09) | Works |
 | MCP server | Works for the three tools above |
 | Resuming an interrupted run; leases and fencing (AT-05, AT-07) | Not started |
-| A coding agent or model as the worker | Not started |
-| Secret-pattern redaction in logs | Not started; host paths are redacted |
+| A command or coding agent as the worker; verified result applied to a branch | Works; tested with a scripted agent, not yet with a live model |
+| Credentials and host paths redacted from stored logs (AT-26) | Works for known token formats and passed variables; best effort |
+| Agent itself confined to a container | Not started; the agent runs as a host process |
 | Release binaries | Workflow written, not yet run |
 | GitHub App and Draft PRs | Not started |
 
