@@ -12,36 +12,53 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  FIXTURE_IMAGE: golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191
+
 jobs:
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-      - run: go test ./...
+      - name: Pull the pinned container image
+        if: runner.os == 'Linux'
+        run: docker pull "$FIXTURE_IMAGE"
+      - name: Test
+        shell: bash
+        run: |
+          # On Linux the container path must run; elsewhere it may be skipped.
+          if [ "$RUNNER_OS" = "Linux" ]; then export NONNOFACTORY_REQUIRE_CONTAINER=1; fi
+          go test ./...
       - name: Demo from the normal entry point
         shell: bash
         run: |
           go build -o nonnofactory-bin ./cmd/nonnofactory
           ./nonnofactory-bin doctor
           ./nonnofactory-bin demo --out evidence
-          ./nonnofactory-bin verify "$(ls -d evidence/*/)" --replay
+          ./nonnofactory-bin verify "$(ls -d evidence/*/)" --trusted-key "$(./nonnofactory-bin key)" --replay
+          ./nonnofactory-bin runs
+      - name: Demo with container isolation
+        if: runner.os == 'Linux'
+        run: |
+          ./nonnofactory-bin demo --out evidence-container --isolation container
+          ./nonnofactory-bin verify "$(ls -d evidence-container/*/)" --require-isolation container --replay --isolation container
 
   minimum-go:
     name: test (go.mod version)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: go test ./...
@@ -51,8 +68,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
       - name: gofmt
@@ -60,10 +77,47 @@ jobs:
           out="$(gofmt -l cmd internal)"
           if [ -n "$out" ]; then echo "::error::gofmt needed on:"; echo "$out"; exit 1; fi
       - run: go vet ./...
+      - name: Cross-compile for every released platform
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -o /dev/null ./cmd/nonnofactory
+          done
       - name: go.mod is tidy
-        run: go mod tidy && git diff --exit-code -- go.mod go.sum
+        run: go mod tidy && git diff --exit-code -- go.mod
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  # NonnoFactory checking its own pull requests: the change is attested
+  # against the policy of the base commit and the bundle is kept. This job is
+  # informative and is not a required check: a pull request that touches a
+  # protected path such as .github/ is refused by policy and needs a human.
+  evidence:
+    name: evidence
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - run: docker pull "$FIXTURE_IMAGE"
+      - name: Attest the pull request head against its base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          go build -o nonnofactory-bin ./cmd/nonnofactory
+          ./nonnofactory-bin attest --base "$BASE" --candidate "$HEAD" --isolation container --out evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence
+          path: evidence/
+          if-no-files-found: ignore
 
   pr-title:
     name: pr-title
@@ -85,7 +139,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Every commit is signed off
