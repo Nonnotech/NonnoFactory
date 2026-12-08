@@ -19,11 +19,15 @@ flowchart LR
     A --> P[Publisher<br/>Draft PR]
 ```
 
-Two entry points use this flow today:
+Three entry points use this flow today:
 
 - `demo` — a built-in fixture and a recorded fix, to show the flow.
 - `attest` — two commits of your own repository. The candidate commit is the
   proposal; it does not matter whether a person or an agent wrote it.
+- `run` — a command, typically a coding agent, changes a private copy of the
+  base commit; what it leaves behind is the proposal. `apply` then puts a
+  verified candidate on a new branch and checks that the commit has exactly
+  the candidate's tree digest.
 
 ## Trust boundaries
 
@@ -63,10 +67,11 @@ Rules that follow, each enforced by tests:
 | `internal/workspace` | Tree copy and canonical tree digest | now |
 | `internal/gitsrc` | Exact commits out of a local repository | now |
 | `internal/runlog` | Durable run journal with heartbeat | now |
+| `internal/redact` | Credential redaction for stored output | now |
 | `internal/fixture`, `internal/adapter` | Built-in fixture, adapter contract | now |
 | `internal/mcp` | MCP stdio server | now |
 | resumable attempts with leases and fencing | Continue an interrupted run | F1 |
-| model gateway and agent worker | One API model, budget and tool limits | F2 |
+| model gateway, confined agent | Budget and tool limits, agent in a container | F2 |
 | control service, GitHub App, publisher | Team use | F3 |
 
 ## Isolation
@@ -89,7 +94,21 @@ evidence. Per-check resource limits and egress policy are planned [F4].
 Check logs are redacted before they are stored: the run directory, the
 cache, the temp directory and the home directory are replaced by
 placeholders, so sharing a bundle does not disclose the layout of the
-machine that produced it. Secret-pattern redaction is planned [F2].
+machine that produced it. Recognisable credentials — common token formats,
+private keys, bearer tokens, credentials in URLs, and the values of any
+variables passed to a worker — are replaced as well. This is pattern based
+and best effort: a secret that looks like ordinary text is not recognised.
+
+## The worker command
+
+`run` starts the operator's command as a host process in the worker copy,
+with an allow-listed environment plus the variables the operator names. It
+is treated as hostile to the evidence, not to the machine: afterwards the
+base snapshot is re-digested, the change is held to the policy scope, the
+candidate is frozen, and only then do the policy checks run on a fresh copy.
+The command cannot choose or see the checks' results. Confining the command
+itself to a container, with a model gateway for its credentials, is planned
+[F2].
 
 ## Adapter contract
 

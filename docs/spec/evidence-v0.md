@@ -25,6 +25,7 @@ public-key.json          the signer's public key (a hint, see section 5)
 change.diff              human-readable unified diff (informative)
 files/<path>             post-image of every added or modified file
 checks/<phase>-<id>.log  captured output of each check
+worker.log               output of the worker command, when there was one
 ```
 
 Every file other than `attestation.dsse.json` and `public-key.json` MUST be
@@ -115,7 +116,7 @@ empty or false, and `env` keys sorted bytewise.
   },
   "candidate": {
     "tree": "sha256:…",
-    "git_commit": "<candidate commit id>",   // git only
+    "git_commit": "<candidate commit id>",   // when the candidate is a commit
     "changes": [ { "path": "slug.go", "status": "modified", "sha256": "sha256:…" } ]
   },
   "checks": [
@@ -167,8 +168,9 @@ A verifier MUST check, and fail on the first violation of:
 4. The subject list is exactly the one implied by the predicate.
 5. Artifact set and digests (section 2).
 6. The policy is well formed and `policy.digest` recomputes.
-7. `source.kind` is known. A Git source names full base and candidate commit
-   ids; a fixture source names none.
+7. `source.kind` is known. A Git source names the full base commit id, and
+   the candidate commit id when the candidate is a commit; a fixture source
+   names none.
 8. Every change path is matched by `allowed_paths` and by no
    `protected_paths` entry, and every post-image digest equals the `sha256`
    of its change.
@@ -190,7 +192,9 @@ A verifier MUST check, and fail on the first violation of:
 Integrity verification does not re-run anything. Replay obtains the base and
 the candidate from a source the verifier trusts — the built-in fixture, or
 the verifier's own clone at the named commits — confirms both tree digests
-and the change list, and re-runs the checks.
+and the change list, and re-runs the checks. When the candidate is not a
+commit, it is rebuilt from the trusted base plus `files/`, and the tree
+digest decides whether the post-images are the ones that were judged.
 
 A replaying verifier MUST resolve the policy itself, from the same trusted
 source, and MUST require its digest to equal `policy.digest`. It MUST NOT

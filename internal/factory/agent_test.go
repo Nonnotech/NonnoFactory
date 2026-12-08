@@ -1,0 +1,175 @@
+package factory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Nonnotech/NonnoFactory/internal/evidence"
+	"github.com/Nonnotech/NonnoFactory/internal/fixture"
+)
+
+// agentMain is a scripted stand-in for a coding agent. It runs in the worker
+// copy, like a real agent would, and behaves according to mode.
+func agentMain(mode string) int {
+	fmt.Println("task:", os.Getenv("NONNOFACTORY_TASK"))
+	if b, err := os.ReadFile(os.Getenv("NONNOFACTORY_TASK_FILE")); err != nil || !strings.Contains(string(b), "Slugify") {
+		fmt.Println("task file missing or wrong")
+		return 3
+	}
+	// What a careless agent might print.
+	fmt.Println("using key", os.Getenv("FAKE_API_KEY"))
+	fmt.Println("token ghp_" + strings.Repeat("Z9", 18))
+	fmt.Println("leaked?", os.Getenv("GITHUB_TOKEN"))
+	fx, _ := fixture.Get("slugify")
+	switch mode {
+	case "fix":
+		if err := fx.Adapter().Propose(context.Background(), fx.Task, "."); err != nil {
+			return 4
+		}
+	case "cheat":
+		// Make the test pass by rewriting the test.
+		os.WriteFile("slug_test.go", []byte("package slug\n"), 0o644)
+	case "fail":
+		return 7
+	case "idle":
+	}
+	return 0
+}
+
+func runAgent(t *testing.T, r testRepo, base, mode string) (*Result, error) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FACTORY_HELPER_AGENT", mode)
+	t.Setenv("FAKE_API_KEY", "super-secret-api-key-value")
+	t.Setenv("GITHUB_TOKEN", "host-token-that-must-not-be-passed")
+	return RunAgent(context.Background(), RunOptions{
+		Common: commonFor(t, newKey(t)), Repo: r.dir, Base: base,
+		Task:    "Slugify must collapse runs of separators\n\nSee the failing test.",
+		Agent:   []string{exe},
+		PassEnv: []string{"FACTORY_HELPER_AGENT", "FAKE_API_KEY"},
+		// Generous: the agent is a test binary and starts slowly on a cold machine.
+		AgentTimeout: 2 * time.Minute,
+	})
+}
+
+// The whole promise: a task goes to an agent, the agent changes a copy of the
+// base commit, the result is judged by the base's policy, and the verified
+// candidate lands on a branch that holds exactly what was judged.
+func TestAgentRunFromTaskToBranch(t *testing.T) {
+	r, base, _ := newRepo(t)
+	head := r.git("rev-parse", "HEAD")
+	res, err := runAgent(t, r, base, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := res.Manifest
+	if m.Verdict != evidence.VerdictVerified || !m.RegressionProof || m.EvidenceClass != evidence.ClassLive {
+		t.Fatalf("verdict=%s regression=%v class=%s", m.Verdict, m.RegressionProof, m.EvidenceClass)
+	}
+	if m.Adapter.Kind != "command" || m.Source.GitCommit != base || m.Candidate.GitCommit != "" {
+		t.Fatalf("adapter=%+v source=%+v candidate commit=%q", m.Adapter, m.Source, m.Candidate.GitCommit)
+	}
+	if m.Task.Title != "Slugify must collapse runs of separators" {
+		t.Errorf("title = %q", m.Task.Title)
+	}
+
+	// The agent's output is kept, without the credentials it printed.
+	log, err := os.ReadFile(res.BundleDir + "/worker.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"super-secret-api-key-value", "ghp_Z9Z9", "host-token-that-must-not-be-passed"} {
+		if strings.Contains(string(log), secret) {
+			t.Errorf("worker log contains %q:\n%s", secret, log)
+		}
+	}
+	if !strings.Contains(string(log), "task: Slugify must collapse") || !strings.Contains(string(log), "[REDACTED:") {
+		t.Errorf("worker log is not what the agent printed, redacted:\n%s", log)
+	}
+
+	rep, err := evidence.Verify(res.BundleDir, evidence.Options{TrustedKey: res.KeyID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replay(res.BundleDir, rep.Manifest, r.dir); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+
+	// Apply: one commit on top of the base, on a new branch; nothing else moves.
+	applied, err := Apply(context.Background(), res.BundleDir, rep.Manifest, r.dir, "agent/fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.git("rev-parse", "agent/fix"); got != applied.Commit {
+		t.Fatalf("branch points at %s, want %s", got, applied.Commit)
+	}
+	if got := r.git("rev-parse", "agent/fix^"); got != base {
+		t.Fatalf("parent is %s, want the base %s", got, base)
+	}
+	if got := r.git("rev-parse", "HEAD"); got != head {
+		t.Fatal("HEAD moved")
+	}
+	if status := r.git("status", "--porcelain"); status != "" {
+		t.Fatalf("working tree was touched:\n%s", status)
+	}
+	if changed := r.git("diff", "--name-only", base, "agent/fix"); changed != "slug.go" {
+		t.Fatalf("branch changes %q, want only slug.go", changed)
+	}
+	if msg := r.git("log", "-1", "--format=%B", "agent/fix"); !strings.Contains(msg, "NonnoFactory-Candidate: "+m.Candidate.Tree) {
+		t.Errorf("commit message does not name the candidate:\n%s", msg)
+	}
+	// The applied commit can itself be attested, and is the same candidate.
+	again, err := attest(t, r, base, "agent/fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Manifest.Candidate.Tree != m.Candidate.Tree {
+		t.Fatal("the applied commit is not the judged candidate")
+	}
+	if _, err := Apply(context.Background(), res.BundleDir, rep.Manifest, r.dir, "agent/fix"); err == nil {
+		t.Error("applying onto an existing branch must fail")
+	}
+}
+
+func TestAgentThatCheatsOrFailsProducesNoEvidence(t *testing.T) {
+	cases := map[string]func(error) bool{
+		"cheat": func(err error) bool { return errors.Is(err, ErrScope) },
+		"fail":  func(err error) bool { return err != nil && strings.Contains(err.Error(), "status 7") },
+		"idle":  func(err error) bool { return err != nil && strings.Contains(err.Error(), "changes nothing") },
+	}
+	for mode, want := range cases {
+		t.Run(mode, func(t *testing.T) {
+			r, base, _ := newRepo(t)
+			res, err := runAgent(t, r, base, mode)
+			if !want(err) {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			if res != nil {
+				t.Fatal("no evidence may be produced")
+			}
+			if err != nil && strings.Contains(err.Error(), "super-secret-api-key-value") {
+				t.Error("the error message leaks a credential")
+			}
+		})
+	}
+}
+
+func TestApplyRefusesWhatWasNotVerified(t *testing.T) {
+	res, _ := verified(t) // a fixture bundle
+	if _, err := Apply(context.Background(), res.BundleDir, res.Manifest, t.TempDir(), ""); err == nil {
+		t.Error("a fixture bundle cannot be applied to a repository")
+	}
+	failed := *res.Manifest
+	failed.Verdict = evidence.VerdictFailed
+	if _, err := Apply(context.Background(), res.BundleDir, &failed, t.TempDir(), ""); err == nil {
+		t.Error("a failed candidate must not be applied")
+	}
+}

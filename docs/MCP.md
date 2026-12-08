@@ -32,8 +32,8 @@ rejected.
 
 ## What is deliberately missing
 
-There is no `attest` tool and `evidence_verify` replays fixture bundles
-only. Attesting or replaying a repository runs the commands of a policy, and
+There is no `attest`, `run` or `apply` tool and `evidence_verify` replays
+fixture bundles only. Attesting or replaying a repository runs the commands of a policy, and
 over MCP the client would pick the repository, the base commit and therefore
 the policy. An agent could then choose the commands that judge its own work.
 Run `nonnofactory attest` from the CLI or from CI, where a person or a

@@ -207,6 +207,44 @@ func Attest(ctx context.Context, r AttestRequest, w io.Writer) (*factory.Result,
 	})
 }
 
+// RunRequest describes a run in which a command produces the change.
+type RunRequest struct {
+	Repo, Base, PolicyFile, Task, OutDir, Isolation string
+	Agent, PassEnv                                  []string
+	AgentTimeout                                    time.Duration
+}
+
+// Run lets an agent command change a copy of the base commit and judges the
+// result.
+func Run(ctx context.Context, r RunRequest, w io.Writer) (*factory.Result, error) {
+	c, err := common(r.OutDir, r.Isolation, w)
+	if err != nil {
+		return nil, err
+	}
+	return factory.RunAgent(ctx, factory.RunOptions{
+		Common: c, Repo: r.Repo, Base: r.Base, PolicyFile: r.PolicyFile, Task: r.Task,
+		Agent: r.Agent, PassEnv: r.PassEnv, AgentTimeout: r.AgentTimeout,
+	})
+}
+
+// Apply verifies a bundle and puts its candidate on a new branch of repo.
+func Apply(ctx context.Context, bundle, trustedKey, repo, branch string, w io.Writer) (*factory.ApplyResult, error) {
+	rep, err := evidence.Verify(bundle, evidence.Options{TrustedKey: trustedKey})
+	if err != nil {
+		return nil, err
+	}
+	if !rep.SignerPinned {
+		fmt.Fprintf(w, "signer     NOT PINNED: %s proves integrity, not origin (use --trusted-key)\n", rep.KeyID)
+	}
+	res, err := factory.Apply(ctx, bundle, rep.Manifest, repo, branch)
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(w, "branch     %s\ncommit     %s\nparent     %s\ncandidate  %s (matches the evidence)\n",
+		res.Branch, res.Commit, rep.Manifest.Source.GitCommit, rep.Manifest.Candidate.Tree)
+	return res, nil
+}
+
 // VerifyRequest configures verification of a bundle.
 type VerifyRequest struct {
 	Bundle           string

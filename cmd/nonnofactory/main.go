@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"time"
 
 	"github.com/Nonnotech/NonnoFactory/internal/app"
 	"github.com/Nonnotech/NonnoFactory/internal/evidence"
@@ -33,6 +34,19 @@ Usage:
       checks on the base and on the candidate and hold the difference to the
       policy scope. Policy comes from --policy, or from nonnofactory.json as
       of the base commit. It is never read from the candidate.
+
+  nonnofactory run --task TEXT [--base REV] [--repo DIR] [--policy FILE]
+                   [--pass-env NAME,...] [--agent-timeout 30m] [--out DIR]
+                   [--isolation process|container] -- COMMAND [ARG...]
+      Let COMMAND, typically a coding agent, change a copy of the base commit,
+      then judge the result like attest does. The task is given to the
+      command in NONNOFACTORY_TASK and in the file NONNOFACTORY_TASK_FILE.
+      The command sees only a minimal environment plus the variables named
+      by --pass-env. Your working tree is not touched.
+
+  nonnofactory apply BUNDLE [--repo DIR] [--branch NAME] [--trusted-key ID]
+      Put the verified candidate of a bundle on a new branch, as one commit
+      on top of the base commit. Your working tree is not touched.
 
   nonnofactory verify BUNDLE [--trusted-key ID] [--require-isolation KIND]
                       [--replay [--repo DIR] [--policy FILE] [--isolation KIND]]
@@ -171,6 +185,68 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			extra += " --policy \"" + r.PolicyFile + "\""
 		}
 		return report(stdout, res, extra)
+
+	case "run":
+		var r app.RunRequest
+		var passEnv, taskFile string
+		fs.StringVar(&r.Repo, "repo", ".", "path of the local Git repository")
+		fs.StringVar(&r.Base, "base", "HEAD", "revision the agent starts from")
+		fs.StringVar(&r.PolicyFile, "policy", "", "trusted policy file (default: nonnofactory.json as of the base commit)")
+		fs.StringVar(&r.Task, "task", "", "what the agent is asked to do")
+		fs.StringVar(&taskFile, "task-file", "", "read the task from this file instead of --task")
+		fs.StringVar(&passEnv, "pass-env", "", "comma-separated host variables the agent may see, e.g. an API key")
+		fs.DurationVar(&r.AgentTimeout, "agent-timeout", 30*time.Minute, "how long the agent may run")
+		fs.StringVar(&r.OutDir, "out", "", "directory for evidence bundles (default .nonnofactory/evidence)")
+		fs.StringVar(&r.Isolation, "isolation", "process", "isolation of the checks: process or container")
+		if err := fs.Parse(args); err != nil {
+			return 2
+		}
+		if taskFile != "" {
+			b, err := os.ReadFile(taskFile)
+			if err != nil {
+				return fail(err)
+			}
+			r.Task = string(b)
+		}
+		r.Agent = fs.Args()
+		if len(r.Agent) == 0 || strings.TrimSpace(r.Task) == "" {
+			fmt.Fprintln(stderr, "usage: nonnofactory run --task TEXT [--base REV] -- COMMAND [ARG...]")
+			return 2
+		}
+		for _, name := range strings.Split(passEnv, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				r.PassEnv = append(r.PassEnv, name)
+			}
+		}
+		res, err := app.Run(ctx, r, stdout)
+		if err != nil {
+			return fail(err)
+		}
+		extra := " --repo \"" + r.Repo + "\""
+		if r.PolicyFile != "" {
+			extra += " --policy \"" + r.PolicyFile + "\""
+		}
+		code := report(stdout, res, extra)
+		if code == 0 {
+			fmt.Fprintf(stdout, "apply     nonnofactory apply \"%s\" --repo \"%s\"\n", res.BundleDir, r.Repo)
+		}
+		return code
+
+	case "apply":
+		repo := fs.String("repo", ".", "path of the local Git repository")
+		branch := fs.String("branch", "", "name of the new branch (default nonnofactory/<run id>)")
+		trusted := fs.String("trusted-key", "", "key id the bundle must be signed with")
+		if err := fs.Parse(flagsFirst(args, map[string]bool{"repo": true, "branch": true, "trusted-key": true})); err != nil {
+			return 2
+		}
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stderr, "usage: nonnofactory apply BUNDLE [--repo DIR] [--branch NAME] [--trusted-key ID]")
+			return 2
+		}
+		if _, err := app.Apply(ctx, fs.Arg(0), *trusted, *repo, *branch, stdout); err != nil {
+			return fail(err)
+		}
+		return 0
 
 	case "verify":
 		var r app.VerifyRequest

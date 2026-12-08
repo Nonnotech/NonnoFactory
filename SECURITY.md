@@ -25,7 +25,12 @@ treated as high severity:
   candidate tree.
 - Repository content, task text, model output, a bundle or an MCP client
   causing a command to run that trusted policy did not name.
-- A candidate commit influencing the policy that judges it.
+- A candidate commit or a worker command influencing the policy or the
+  checks that judge it.
+- A credential in a recognised format, or the value of a passed variable,
+  surviving in a stored log.
+- `apply` creating a commit whose content differs from the judged candidate,
+  or touching the working tree.
 - A check in container isolation reaching the network, the host environment
   or files outside its mount.
 - A worker change outside the allowed paths being accepted.
@@ -46,7 +51,10 @@ treated as high severity:
 - The local signing key is stored unencrypted in the user's configuration
   directory. It is created with owner-only permissions on Unix; on Windows
   it relies on the access control of the user profile.
-- Host paths are redacted from check logs, but secrets printed by a check
-  are not. Do not share bundles from checks that print credentials.
+- The command given to `run` executes on your machine as you, with a minimal
+  environment. NonnoFactory protects the evidence from it, not the machine.
+  Run agents you would run anyway.
+- Credential redaction is pattern based. It removes known token formats and
+  the values of passed variables, not secrets it cannot recognise.
 - A policy is trusted as written. `attest` runs its commands on your
   machine; only attest against a base commit whose policy you trust.

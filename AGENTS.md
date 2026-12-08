@@ -19,7 +19,8 @@ go run ./cmd/nonnofactory attest --base HEAD~1 --candidate HEAD   # this repo ju
 - `internal/app` — operations shared by the CLI and the MCP server.
 - `internal/factory` — the flow, `attest`, replay. `internal/evidence` — bundle format and verifier.
 - `internal/policy`, `internal/runner`, `internal/workspace`, `internal/gitsrc` — trusted core.
-- `internal/runlog` — durable run journal. `internal/mcp` — MCP server.
+- `internal/runlog` — durable run journal. `internal/redact` — credential redaction.
+- `internal/mcp` — MCP server.
 - `nonnofactory.json` — the policy this repository is judged by.
 - `internal/fixture/testdata` — pinned fixtures. Changing a byte changes the pin.
 - `docs/spec/evidence-v0.md` — the normative bundle format.

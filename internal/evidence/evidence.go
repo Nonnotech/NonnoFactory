@@ -464,8 +464,12 @@ func verifyClaims(m *Manifest) error {
 			return errors.New("a fixture source cannot name git commits")
 		}
 	case "git":
-		if !validCommit(m.Source.GitCommit) || !validCommit(m.Candidate.GitCommit) {
-			return errors.New("a git source must name full base and candidate commit ids")
+		if !validCommit(m.Source.GitCommit) {
+			return errors.New("a git source must name the full base commit id")
+		}
+		// A candidate produced by a worker has no commit of its own.
+		if m.Candidate.GitCommit != "" && !validCommit(m.Candidate.GitCommit) {
+			return errors.New("the candidate commit id is malformed")
 		}
 	default:
 		return fmt.Errorf("unknown source kind %q", m.Source.Kind)
