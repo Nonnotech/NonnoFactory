@@ -255,6 +255,75 @@ func TestCasePathsAreConfined(t *testing.T) {
 	}
 }
 
+// A candidate that edits the evaluator or its cases, or that supplies the
+// cases it is judged by, is caught before its numbers can count.
+func TestCandidateCannotGradeItself(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not on PATH")
+	}
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		full := append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@e", "-c", "commit.gpgsign=false"}, args...)
+		out, err := exec.Command("git", full...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(msg string) string {
+		git("add", "-A")
+		git("commit", "-q", "-m", msg)
+		return git("rev-parse", "HEAD")
+	}
+	git("init", "-q", "-b", "main")
+	write("evolution/corpus/regression.json", "{}\n")
+	write("internal/evolve/experiment.go", "package evolve\n")
+	write("internal/factory/factory.go", "package factory\n")
+	base := commit("base")
+	write("internal/factory/factory.go", "package factory\n\n// better\n")
+	honest := commit("an ordinary improvement")
+	git("checkout", "-q", "-b", "easier", base)
+	write("evolution/corpus/regression.json", "{\"easier\": true}\n")
+	easier := commit("make the cases easier")
+	git("checkout", "-q", "-b", "judge", base)
+	write("internal/evolve/experiment.go", "package evolve\n\n// always eligible\n")
+	judge := commit("change the evaluator")
+
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		candidate, corpusRev string
+		want                 []string
+	}{
+		"ordinary change, cases from the baseline":  {honest, base, nil},
+		"ordinary change, cases from the candidate": {honest, honest, []string{CandidateCorpus}},
+		"edits the cases":                           {easier, base, []string{"evolution/corpus/regression.json"}},
+		"edits the evaluator":                       {judge, base, []string{"internal/evolve/experiment.go"}},
+		"a revision compared with itself":           {base, base, nil},
+	} {
+		baseline := base
+		got, err := evaluatorTouched(ctx, dir, testPolicy, baseline, tc.candidate, tc.corpusRev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: touched = %v, want %v", name, got, tc.want)
+		}
+		_, decision, _ := Decide(testPolicy, []CaseResult{{ID: "x", Baseline: failed(1), Candidate: pass(1)}}, got, true)
+		if want := map[bool]string{true: DecisionEscalate, false: DecisionEligible}[len(tc.want) > 0]; decision != want {
+			t.Errorf("%s: decision %s, want %s", name, decision, want)
+		}
+	}
+}
+
 // The committed evaluation material parses, and the committed ledger is an
 // intact chain.
 func TestCommittedMaterialIsValid(t *testing.T) {

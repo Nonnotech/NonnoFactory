@@ -21,6 +21,9 @@ go run ./cmd/nonnofactory attest --base HEAD~1 --candidate HEAD   # this repo ju
 - `internal/policy`, `internal/runner`, `internal/workspace`, `internal/gitsrc` — trusted core.
 - `internal/runlog` — durable run journal. `internal/redact` — credential redaction.
 - `internal/mcp` — MCP server.
+- `internal/evolve`, `evolution/` — measuring changes to the tool itself. The cases,
+  the policy and the evaluator are protected: a change to them is escalated, and
+  `evolution/ledger.jsonl` is only ever appended to by `nonnofactory evolve`.
 - `nonnofactory.json` — the policy this repository is judged by.
 - `internal/fixture/testdata` — pinned fixtures. Changing a byte changes the pin.
 - `docs/spec/evidence-v0.md` — the normative bundle format.

@@ -127,6 +127,36 @@ func protected(path string, patterns []string) bool {
 	return false
 }
 
+// CandidateCorpus is listed among the touched paths when the evaluation
+// material was read from the candidate itself.
+const CandidateCorpus = "(cases and policy were read from the candidate itself)"
+
+// evaluatorTouched lists the protected paths the candidate changes relative
+// to the baseline. The evaluation material comes from corpusRev, which the
+// operator names; taking it from a candidate that differs from the baseline
+// would let the candidate grade itself, and is reported the same way.
+func evaluatorTouched(ctx context.Context, repo string, pol Policy, baseline, candidate, corpusRev string) ([]string, error) {
+	touched := map[string]bool{}
+	paths, err := gitsrc.ChangedPaths(ctx, repo, baseline, candidate)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range paths {
+		if protected(p, pol.ProtectedPaths) {
+			touched[p] = true
+		}
+	}
+	if corpusRev == candidate && candidate != baseline {
+		touched[CandidateCorpus] = true
+	}
+	out := make([]string, 0, len(touched))
+	for p := range touched {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // build exports revision sha and compiles the tool from it.
 func build(ctx context.Context, repo, sha, dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -309,26 +339,9 @@ func Run(ctx context.Context, o Options) (*Record, error) {
 		items = kept
 	}
 
-	// What the candidate changes relative to the baseline. The evaluation
-	// material itself comes from corpusRev, which the operator names; taking
-	// it from the candidate would let the candidate grade itself.
-	touched := map[string]bool{}
-	paths, err := gitsrc.ChangedPaths(ctx, o.Repo, baseline, candidate)
-	if err != nil {
+	if rec.TouchedProtected, err = evaluatorTouched(ctx, o.Repo, pol, baseline, candidate, corpusRev); err != nil {
 		return nil, err
 	}
-	for _, p := range paths {
-		if protected(p, pol.ProtectedPaths) {
-			touched[p] = true
-		}
-	}
-	if corpusRev == candidate && candidate != baseline {
-		touched["(cases and policy were read from the candidate itself)"] = true
-	}
-	for p := range touched {
-		rec.TouchedProtected = append(rec.TouchedProtected, p)
-	}
-	sort.Strings(rec.TouchedProtected)
 
 	work, err := os.MkdirTemp("", "nonnofactory-evolve-")
 	if err != nil {

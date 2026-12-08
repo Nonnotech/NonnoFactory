@@ -44,6 +44,11 @@ Fixes for the findings of the
 
 ### Added
 
+- `nonnofactory evolve`: measure whether a change to the tool itself is an
+  improvement. Both revisions run through the same cases, read from a
+  revision the candidate cannot change; the outcome goes to a signed,
+  hash-chained ledger whatever it is; only a person at a terminal can
+  approve. See [docs/EVOLUTION.md](docs/EVOLUTION.md).
 - `nonnofactory attest`: evidence about a commit in a local Git repository,
   judged by the policy of the base commit.
 - `nonnofactory run`: a command, typically a coding agent, changes a private
