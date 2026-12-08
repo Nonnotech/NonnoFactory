@@ -303,11 +303,11 @@ func TestCandidateCannotGradeItself(t *testing.T) {
 		candidate, corpusRev string
 		want                 []string
 	}{
-		"ordinary change, cases from the baseline":  {honest, base, nil},
-		"ordinary change, cases from the candidate": {honest, honest, []string{CandidateCorpus}},
-		"edits the cases":                           {easier, base, []string{"evolution/corpus/regression.json"}},
-		"edits the evaluator":                       {judge, base, []string{"internal/evolve/experiment.go"}},
-		"a revision compared with itself":           {base, base, nil},
+		"own cases from the baseline":  {honest, base, nil},
+		"own cases from the candidate": {honest, honest, []string{CandidateCorpus}},
+		"edits the cases":              {easier, base, []string{"evolution/corpus/regression.json"}},
+		"edits the evaluator":          {judge, base, []string{"internal/evolve/experiment.go"}},
+		"compared with itself":         {base, base, nil},
 	} {
 		baseline := base
 		got, err := evaluatorTouched(ctx, dir, testPolicy, baseline, tc.candidate, tc.corpusRev)
