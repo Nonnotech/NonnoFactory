@@ -258,3 +258,27 @@ func CreateBranch(ctx context.Context, repo, name, commit string) error {
 	}
 	return nil
 }
+
+// InitDeterministic turns the files in dir into a new repository with one
+// commit whose id depends only on the file contents and the message: fixed
+// author, fixed date, no hooks, no signing, no line-ending conversion. Two
+// people who run it on the same files get the same commit id.
+func InitDeterministic(ctx context.Context, dir, message string) (string, error) {
+	const who, when = "NonnoFactory Demo", "2026-01-01T00:00:00+00:00"
+	steps := [][]string{
+		{"init", "--quiet", "--initial-branch=main", "--object-format=sha1", "--template="},
+		{"-c", "core.excludesFile=", "-c", "core.fileMode=false", "add", "--all"},
+		{"-c", "commit.gpgsign=false", "-c", "core.hooksPath=", "commit", "--quiet", "--no-verify", "-m", message},
+	}
+	for _, args := range steps {
+		cmd := git(ctx, dir, args...)
+		cmd.Env = append(cmd.Env,
+			"GIT_AUTHOR_NAME="+who, "GIT_AUTHOR_EMAIL=demo@nonnofactory.invalid", "GIT_AUTHOR_DATE="+when,
+			"GIT_COMMITTER_NAME="+who, "GIT_COMMITTER_EMAIL=demo@nonnofactory.invalid", "GIT_COMMITTER_DATE="+when,
+			"GIT_CONFIG_NOSYSTEM=1")
+		if _, err := run(cmd); err != nil {
+			return "", err
+		}
+	}
+	return Resolve(ctx, dir, "HEAD")
+}

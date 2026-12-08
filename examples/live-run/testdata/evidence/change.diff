@@ -1,0 +1,21 @@
+--- a/slug.go
++++ b/slug.go
+@@ -7,12 +7,17 @@
+ // Slugify turns a title into a lowercase, dash-separated URL slug.
+ func Slugify(s string) string {
+ 	var b strings.Builder
++	pending := false
+ 	for _, r := range strings.ToLower(s) {
+ 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
++			if pending && b.Len() > 0 {
++				b.WriteByte('-')
++			}
++			pending = false
+ 			b.WriteRune(r)
+ 			continue
+ 		}
+-		b.WriteByte('-')
++		pending = true
+ 	}
+ 	return b.String()
+ }

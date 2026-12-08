@@ -18,6 +18,7 @@ import (
 	"github.com/Nonnotech/NonnoFactory/internal/evidence"
 	"github.com/Nonnotech/NonnoFactory/internal/factory"
 	"github.com/Nonnotech/NonnoFactory/internal/fixture"
+	"github.com/Nonnotech/NonnoFactory/internal/gitsrc"
 	"github.com/Nonnotech/NonnoFactory/internal/runlog"
 	"github.com/Nonnotech/NonnoFactory/internal/workspace"
 )
@@ -189,6 +190,36 @@ func Demo(ctx context.Context, outDir, isolation string, w io.Writer) (*factory.
 		return nil, err
 	}
 	return factory.Run(ctx, factory.Options{Common: c, Fixture: fx})
+}
+
+// DemoRepo creates the demo fixture as a small Git repository in dir: the
+// buggy code, a failing test, the task in ISSUE.md and a policy. The single
+// commit is deterministic, so everyone gets the same commit id and evidence
+// produced on it can be replayed by anyone.
+func DemoRepo(ctx context.Context, dir string, w io.Writer) error {
+	fx, err := fixture.Get(DemoFixture)
+	if err != nil {
+		return err
+	}
+	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
+		return fmt.Errorf("%s exists and is not empty", dir)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := fx.MaterializeRepo(dir); err != nil {
+		return err
+	}
+	commit, err := gitsrc.InitDeterministic(ctx, dir, "slugify demo: failing test and task")
+	if err != nil {
+		return err
+	}
+	if commit != fx.RepoCommit {
+		return fmt.Errorf("the demo repository is %s, pinned as %s; your git may rewrite files on add", commit, fx.RepoCommit)
+	}
+	fmt.Fprintf(w, "repository %s\ncommit     %s\ntask       ISSUE.md\npolicy     %s\n\n", dir, commit, "nonnofactory.json")
+	fmt.Fprintf(w, "Run an agent on it, for example:\n  cd %s\n  nonnofactory run --task-file ISSUE.md -- <your agent command>\n", dir)
+	return nil
 }
 
 // AttestRequest names the two commits to compare and the trusted policy.

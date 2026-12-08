@@ -35,6 +35,9 @@ func TestExitCodes(t *testing.T) {
 	if code, _, _ := cli(t, "run", "--", "true"); code != 2 {
 		t.Errorf("run without a task: code %d", code)
 	}
+	if code, _, _ := cli(t, "demo-repo"); code != 2 {
+		t.Errorf("demo-repo without a directory: code %d", code)
+	}
 	if code, _, _ := cli(t, "apply"); code != 2 {
 		t.Errorf("apply without a bundle: code %d", code)
 	}

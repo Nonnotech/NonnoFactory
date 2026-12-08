@@ -86,6 +86,13 @@ type job struct {
 	requireRed      bool
 }
 
+// workerReport is what an adapter that ran a process can say about it.
+type workerReport struct {
+	log      []byte
+	secrets  []string
+	duration time.Duration
+}
+
 type checked struct {
 	results []evidence.CheckResult
 	logs    map[string][]byte
@@ -394,11 +401,14 @@ func execute(ctx context.Context, j job, runID string) (*Result, error) {
 	fmt.Fprintf(j.Log, "adapter   %s (%s)\n", info.Name, info.Kind)
 	proposeErr := j.adapter.Propose(ctx, adapter.Task{ID: j.task.ID, Title: j.task.Title}, workerDir)
 	var workerLog []byte
-	if l, ok := j.adapter.(interface{ Log() ([]byte, []string) }); ok {
-		out, secrets := l.Log()
+	var worker *evidence.Worker
+	if l, ok := j.adapter.(interface{ Report() workerReport }); ok {
+		rep := l.Report()
 		home, _ := os.UserHomeDir()
-		workerLog = storedLog(out, secrets, [2]string{workerDir, "<workdir>"}, [2]string{work, "<run>"},
+		workerLog = storedLog(rep.log, rep.secrets, [2]string{workerDir, "<workdir>"}, [2]string{work, "<run>"},
 			[2]string{os.TempDir(), "<tmp>"}, [2]string{home, "<home>"})
+		worker = &evidence.Worker{DurationMS: rep.duration.Milliseconds(), Log: "worker.log"}
+		fmt.Fprintf(j.Log, "worker    finished in %s\n", rep.duration.Round(time.Millisecond))
 	}
 	if proposeErr != nil {
 		if len(workerLog) > 0 {
@@ -465,8 +475,8 @@ func execute(ctx context.Context, j job, runID string) (*Result, error) {
 		diff += evidence.UnifiedDiff(c.Path, before, after)
 	}
 	files["change.diff"] = []byte(diff)
-	if workerLog != nil {
-		files["worker.log"] = workerLog
+	if worker != nil {
+		files[worker.Log] = workerLog
 	}
 	for p, b := range base.logs {
 		files[p] = b
@@ -491,6 +501,7 @@ func execute(ctx context.Context, j job, runID string) (*Result, error) {
 		Task:            j.task,
 		Source:          j.source,
 		Adapter:         info,
+		Worker:          worker,
 		Policy:          j.policy,
 		Candidate:       evidence.Candidate{Tree: candTree, GitCommit: j.candidateCommit, Changes: changes},
 		Checks:          append(base.results, cand.results...),

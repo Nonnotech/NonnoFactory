@@ -92,6 +92,10 @@ nonnofactory run --task "Slugify must collapse repeated separators" \
 nonnofactory apply <bundle> --branch fix/slugify
 ```
 
+To try this without touching a repository of your own,
+`nonnofactory demo-repo DIR` creates a small one with a failing test, a task
+and a policy.
+
 `run` gives the command a private copy of the base commit and a minimal
 environment: nothing from your shell except the variables you name. The task
 is also available to it as `NONNOFACTORY_TASK` and `NONNOFACTORY_TASK_FILE`.
@@ -165,7 +169,7 @@ Updated only from acceptance cases that were executed. Cases are defined in
 | Run status survives restart; killed run is reported, leaves no bundle (AT-04, AT-09) | Works |
 | MCP server | Works for the three tools above |
 | Resuming an interrupted run; leases and fencing (AT-05, AT-07) | Not started |
-| A command or coding agent as the worker; verified result applied to a branch | Works; tested with a scripted agent, not yet with a live model |
+| A command or coding agent as the worker; verified result applied to a branch | Works; one [recorded run with a live model](examples/live-run/README.md), re-verified in CI |
 | Credentials and host paths redacted from stored logs (AT-26) | Works for known token formats and passed variables; best effort |
 | Agent itself confined to a container | Not started; the agent runs as a host process |
 | Release binaries | Workflow written, not yet run |
@@ -180,12 +184,15 @@ not trust.
 
 ## Documentation
 
+- [A recorded run with a live model](examples/live-run/README.md)
+- [Capability map: what exists and what does not](docs/CAPABILITIES.md)
 - [Vision and principles](docs/VISION.md)
 - [Policy: what judges a change](docs/POLICY.md)
 - [Architecture and trust boundaries](docs/ARCHITECTURE.md)
 - [Evidence bundle specification](docs/spec/evidence-v0.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Benchmark protocol](docs/BENCHMARK.md)
+- [Failure log](docs/FAILURE_LOG.md)
 
 ## Contributing
 

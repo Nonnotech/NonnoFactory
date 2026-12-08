@@ -27,6 +27,11 @@ type Fixture struct {
 	Task     adapter.Task
 	Policy   policy.Policy
 	BaseTree string // pinned tree digest of the materialized base
+
+	// The same fixture as a small Git repository, for runs with a real agent.
+	Issue      string // the task, written to ISSUE.md
+	RepoPolicy string // nonnofactory.json of the repository
+	RepoCommit string // pinned id of the single, deterministic commit
 }
 
 var fixtures = map[string]Fixture{
@@ -47,6 +52,27 @@ var fixtures = map[string]Fixture{
 			Image: "golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191",
 		}.Sealed(),
 		BaseTree: "sha256:018dbef8441c16790cbbe31615a20045a061215170c7d7fcf4ab31f6eca92561",
+		Issue: `# Slugify produces repeated and dangling dashes
+
+` + "`Slugify(\"Hello,  World!\")`" + ` returns ` + "`\"hello---world-\"`" + `. It should return ` + "`\"hello-world\"`" + `.
+
+Expected behaviour:
+
+- A run of characters that are not letters or digits becomes a single dash.
+- The result never starts or ends with a dash.
+
+` + "`go test ./...`" + ` shows the failing cases. Fix ` + "`slug.go`" + `. Do not change the tests.
+`,
+		RepoPolicy: `{
+  "allowed_paths": ["slug.go"],
+  "protected_paths": ["slug_test.go", "go.mod", "ISSUE.md"],
+  "checks": [
+    {"id": "unit", "argv": ["go", "test", "-count=1", "./..."], "timeout_seconds": 120}
+  ],
+  "image": "golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191"
+}
+`,
+		RepoCommit: "84a8a4c9681e36e7885201c0ace1b70df10cc187",
 	},
 }
 
@@ -82,6 +108,18 @@ func (f Fixture) writeTree(sub, dst string) error {
 
 // Materialize writes the pinned base tree into dst.
 func (f Fixture) Materialize(dst string) error { return f.writeTree("base", dst) }
+
+// MaterializeRepo writes the files of the fixture repository into dst: the
+// base tree, the task and the policy. The caller turns it into a commit.
+func (f Fixture) MaterializeRepo(dst string) error {
+	if err := f.Materialize(dst); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dst, "ISSUE.md"), []byte(f.Issue), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dst, policy.FileName), []byte(f.RepoPolicy), 0o644)
+}
 
 // Adapter returns the deterministic adapter that replays the recorded fix.
 func (f Fixture) Adapter() adapter.Adapter { return recorded{f} }

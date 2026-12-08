@@ -105,6 +105,7 @@ empty or false, and `env` keys sorted bytewise.
     "git_commit": "<base commit id>"     // git only
   },
   "adapter": { "name": "git-commit", "kind": "external", "model": "" },
+  "worker": { "duration_ms": 22493, "log": "worker.log" },   // only when a worker process ran
   "policy": {
     "digest": "sha256:…",
     "allowed_paths": ["**"],
@@ -141,6 +142,10 @@ Path patterns in a policy are an exact relative path, a directory prefix
 ending in `/`, or `**` for every path. Protected patterns win over allowed
 ones and are compared case-insensitively.
 
+`worker.duration_ms` is measured by the producer of the bundle.
+`worker.log` is the worker's own output and is not trusted: a statement in
+it, such as "the tests pass" or a cost figure, is a claim, not evidence.
+
 `regression_proof` true means a check failed on the base and the checks pass
 on the candidate: the change fixed something observable. False with a
 `verified` verdict means the checks passed on both: no regression was
@@ -175,7 +180,8 @@ A verifier MUST check, and fail on the first violation of:
    `protected_paths` entry, and every post-image digest equals the `sha256`
    of its change.
 9. Each pair of `phase` and `id` appears at most once in `checks`, `phase`
-   is `base` or `candidate`, and every check log is a listed artifact.
+   is `base` or `candidate`, and every check log, and the worker log when
+   `worker` is present, is a listed artifact.
 10. For `verdict: "verified"`: for **every** check in `policy.checks` there
     is a `candidate` result whose `tree` equals `candidate.tree`, whose
     `argv` equals the policy argv, with `exit_code` 0 and `timed_out` false.

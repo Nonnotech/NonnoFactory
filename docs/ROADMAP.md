@@ -57,8 +57,9 @@ and acceptance cases in [plan/acceptance.csv](plan/acceptance.csv).
 
 ## Current status
 
-See the status table in the [README](../README.md#status). It is updated only
-from executed acceptance cases.
+See the status table in the [README](../README.md#status), updated only from
+executed acceptance cases, and the [capability map](CAPABILITIES.md) for
+every area including those not started.
 
 ## Quality targets
 
