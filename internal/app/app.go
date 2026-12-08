@@ -19,18 +19,30 @@ import (
 	"github.com/Nonnotech/NonnoFactory/internal/factory"
 	"github.com/Nonnotech/NonnoFactory/internal/fixture"
 	"github.com/Nonnotech/NonnoFactory/internal/gitsrc"
+	"github.com/Nonnotech/NonnoFactory/internal/redact"
 	"github.com/Nonnotech/NonnoFactory/internal/runlog"
 	"github.com/Nonnotech/NonnoFactory/internal/workspace"
 )
 
-// Version is set at build time with -ldflags "-X …/internal/app.Version=…".
-// A binary installed with `go install …@version` reports that version.
-var Version = func() string {
+// buildVersion is set at build time with
+// -ldflags "-X github.com/Nonnotech/NonnoFactory/internal/app.buildVersion=1.2.3".
+// It must stay without an initialiser: the linker cannot set a variable
+// that the program itself assigns at start.
+var buildVersion string
+
+// Version is the version of this binary: the one given at build time,
+// otherwise the module version recorded by `go install …@version`.
+var Version = resolveVersion()
+
+func resolveVersion() string {
+	if buildVersion != "" {
+		return strings.TrimPrefix(buildVersion, "v")
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
 		return strings.TrimPrefix(info.Main.Version, "v")
 	}
 	return "0.0.1-dev"
-}()
+}
 
 // DemoFixture is the fixture used by the demo.
 const DemoFixture = "slugify"
@@ -91,7 +103,7 @@ func Doctor(ctx context.Context, w io.Writer) bool {
 	}
 
 	if _, err := exec.LookPath("git"); err != nil {
-		line(false, false, "git", "not found; needed for `attest`, not for the demo")
+		line(false, false, "git", "not found; needed for everything that works on a repository, not for the demo")
 	} else {
 		line(true, false, "git", "found")
 	}
@@ -113,8 +125,7 @@ func Doctor(ctx context.Context, w io.Writer) bool {
 			tree, _ = workspace.Digest(dir)
 		}
 		os.RemoveAll(dir)
-		line(true, true, "temp dir", "writable")
-		line(tree == fx.BaseTree, true, "fixture pin", fmt.Sprintf("%s %s", DemoFixture, tree))
+		line(tree == fx.BaseTree, true, "fixture pin", fmt.Sprintf("%s %s (written to and read from the temp dir)", DemoFixture, tree))
 	}
 
 	if id, err := KeyID(); err != nil {
@@ -158,9 +169,12 @@ func Runs(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	recs, err := j.List(time.Now())
+	recs, bad, err := j.List(time.Now())
 	if err != nil {
 		return err
+	}
+	for _, b := range bad {
+		fmt.Fprintf(w, "unreadable record skipped: %s\n", redact.Printable(b))
 	}
 	if len(recs) == 0 {
 		fmt.Fprintln(w, "no runs recorded")
@@ -171,9 +185,9 @@ func Runs(w io.Writer) error {
 		if r.Error != "" {
 			detail = r.Error
 		}
-		fmt.Fprintf(w, "%-24s %-7s %-11s %s\n", r.RunID, r.Kind, r.Status, r.Task)
+		fmt.Fprintf(w, "%-24s %-7s %-11s %s\n", r.RunID, r.Kind, r.Status, redact.Printable(r.Task))
 		if detail != "" {
-			fmt.Fprintf(w, "%-24s %s\n", "", detail)
+			fmt.Fprintf(w, "%-24s %s\n", "", redact.Printable(detail))
 		}
 	}
 	return nil
@@ -259,7 +273,7 @@ func Run(ctx context.Context, r RunRequest, w io.Writer) (*factory.Result, error
 }
 
 // Apply verifies a bundle and puts its candidate on a new branch of repo.
-func Apply(ctx context.Context, bundle, trustedKey, repo, branch string, w io.Writer) (*factory.ApplyResult, error) {
+func Apply(ctx context.Context, bundle, trustedKey, repo, branch, policyFile string, w io.Writer) (*factory.ApplyResult, error) {
 	rep, err := evidence.Verify(bundle, evidence.Options{TrustedKey: trustedKey})
 	if err != nil {
 		return nil, err
@@ -267,7 +281,7 @@ func Apply(ctx context.Context, bundle, trustedKey, repo, branch string, w io.Wr
 	if !rep.SignerPinned {
 		fmt.Fprintf(w, "signer     NOT PINNED: %s proves integrity, not origin (use --trusted-key)\n", rep.KeyID)
 	}
-	res, err := factory.Apply(ctx, bundle, rep.Manifest, repo, branch)
+	res, err := factory.Apply(ctx, bundle, rep.Manifest, repo, branch, policyFile)
 	if err != nil {
 		return nil, err
 	}
@@ -283,8 +297,13 @@ type VerifyRequest struct {
 	RequireIsolation string
 	Replay           bool
 	Repo             string // replay of a git source
-	PolicyFile       string // replay of a git source attested with --policy
-	Isolation        string // isolation for the replayed checks
+	Base             string // replay of a git source without a pinned signer: the base you trust
+	// KeyChosenByClient says TrustedKey was named by the party that also
+	// supplied the bundle, as over MCP. Such a key checks the signature but
+	// does not make the bundle's contents trusted for replay.
+	KeyChosenByClient bool
+	PolicyFile        string // replay of a git source attested with --policy
+	Isolation         string // isolation for the replayed checks
 }
 
 // Verify checks a bundle offline and optionally replays its checks.
@@ -300,7 +319,7 @@ func Verify(ctx context.Context, r VerifyRequest, w io.Writer) (*evidence.Report
 	} else {
 		fmt.Fprintf(w, "signer     NOT PINNED: %s proves integrity, not origin (use --trusted-key)\n", rep.KeyID)
 	}
-	fmt.Fprintf(w, "class      %s evidence, adapter %s, %s isolation\n", m.EvidenceClass, m.Adapter.Name, m.Environment.Isolation)
+	fmt.Fprintf(w, "class      %s evidence, adapter %s, %s isolation\n", m.EvidenceClass, redact.Printable(m.Adapter.Name), m.Environment.Isolation)
 	if m.Candidate.GitCommit != "" {
 		fmt.Fprintf(w, "commit     %s (base %s)\n", m.Candidate.GitCommit, m.Source.GitCommit)
 	}
@@ -309,14 +328,15 @@ func Verify(ctx context.Context, r VerifyRequest, w io.Writer) (*evidence.Report
 		fmt.Fprintln(w, "note       the checks also passed on the base: this shows no regression, not a fix")
 	}
 	if r.Replay {
-		fmt.Fprintln(w, "replay     rebuilding the candidate and re-running checks from local policy")
+		fmt.Fprintln(w, "replay     rebuilding the candidate and re-running the base and candidate checks from local policy")
 		err := factory.Replay(ctx, r.Bundle, m, factory.ReplayOptions{
 			Common: factory.Common{Log: w, Isolation: r.Isolation}, Repo: r.Repo, PolicyFile: r.PolicyFile,
+			SignerPinned: rep.SignerPinned && !r.KeyChosenByClient, Base: r.Base,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("replay: %w", err)
 		}
-		fmt.Fprintln(w, "replay     ok: same candidate tree, same outcome")
+		fmt.Fprintln(w, "replay     ok: same candidate tree, same result for every check")
 	}
 	fmt.Fprintf(w, "verdict    %s\n", m.Verdict)
 	return rep, nil

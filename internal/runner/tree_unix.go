@@ -18,6 +18,14 @@ func killTree(cmd *exec.Cmd) {
 	}
 }
 
+// killSurvivors kills what is left of the process group of a command that
+// has exited.
+func killSurvivors(pid int) {
+	if pid > 1 {
+		syscall.Kill(-pid, syscall.SIGKILL)
+	}
+}
+
 // containerUser runs the container as the invoking user so that files it
 // creates in the mounted directory can be removed afterwards.
 func containerUser() string {

@@ -8,7 +8,7 @@ request.
 ```sh
 git clone https://github.com/<you>/NonnoFactory.git   # your fork
 cd NonnoFactory
-make check        # gofmt, vet, tests — the same as CI
+make check        # gofmt, vet, tests — the core of what CI runs; CI adds three platforms, the race detector, a vulnerability scan and cross-compilation
 go run ./cmd/nonnofactory demo
 ```
 

@@ -39,7 +39,7 @@ Usage:
       policy scope. Policy comes from --policy, or from nonnofactory.json as
       of the base commit. It is never read from the candidate.
 
-  nonnofactory run --task TEXT [--base REV] [--repo DIR] [--policy FILE]
+  nonnofactory run (--task TEXT | --task-file FILE) [--base REV] [--repo DIR] [--policy FILE]
                    [--pass-env NAME,...] [--agent-timeout 30m] [--out DIR]
                    [--isolation process|container] -- COMMAND [ARG...]
       Let COMMAND, typically a coding agent, change a copy of the base commit,
@@ -49,13 +49,18 @@ Usage:
       by --pass-env. Your working tree is not touched.
 
   nonnofactory apply BUNDLE [--repo DIR] [--branch NAME] [--trusted-key ID]
+                     [--policy FILE]
       Put the verified candidate of a bundle on a new branch, as one commit
-      on top of the base commit. Your working tree is not touched.
+      on top of the base commit. The bundle must have been produced under
+      this repository's policy. Your working tree is not touched.
 
   nonnofactory verify BUNDLE [--trusted-key ID] [--require-isolation KIND]
-                      [--replay [--repo DIR] [--policy FILE] [--isolation KIND]]
+                      [--replay [--repo DIR] [--base REV] [--policy FILE]
+                                [--isolation KIND]]
       Check an evidence bundle offline. --replay rebuilds the candidate from
-      your own trusted copy and re-runs the checks.
+      your own trusted copy and re-runs the checks on the base and on the
+      candidate. Replay executes code, so it needs either --trusted-key or,
+      for a repository, --base naming the base revision you trust.
 
   nonnofactory inspect BUNDLE
       Print the statement of a bundle. Verifies nothing.
@@ -75,8 +80,14 @@ Exit status: 0 success, 1 failed check or verification, 2 usage error.
 `
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
+	// Interrupt and termination both cancel the run, which kills the worker
+	// or check in progress and records the run as cancelled. Once cancelled,
+	// the handler is removed, so a second signal ends the process at once.
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -250,14 +261,15 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		repo := fs.String("repo", ".", "path of the local Git repository")
 		branch := fs.String("branch", "", "name of the new branch (default nonnofactory/<run id>)")
 		trusted := fs.String("trusted-key", "", "key id the bundle must be signed with")
-		if err := fs.Parse(flagsFirst(args, map[string]bool{"repo": true, "branch": true, "trusted-key": true})); err != nil {
+		policyFile := fs.String("policy", "", "the trusted policy file, if the run used one")
+		if err := fs.Parse(flagsFirst(args, map[string]bool{"repo": true, "branch": true, "trusted-key": true, "policy": true})); err != nil {
 			return 2
 		}
 		if fs.NArg() != 1 {
 			fmt.Fprintln(stderr, "usage: nonnofactory apply BUNDLE [--repo DIR] [--branch NAME] [--trusted-key ID]")
 			return 2
 		}
-		if _, err := app.Apply(ctx, fs.Arg(0), *trusted, *repo, *branch, stdout); err != nil {
+		if _, err := app.Apply(ctx, fs.Arg(0), *trusted, *repo, *branch, *policyFile, stdout); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -269,8 +281,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fs.BoolVar(&r.Replay, "replay", false, "rebuild the candidate and re-run the checks")
 		fs.StringVar(&r.Repo, "repo", "", "with --replay: your clone of the repository")
 		fs.StringVar(&r.PolicyFile, "policy", "", "with --replay: the trusted policy file, if one was used")
+		fs.StringVar(&r.Base, "base", "", "with --replay and no --trusted-key: the base revision you trust")
 		fs.StringVar(&r.Isolation, "isolation", "process", "with --replay: process or container")
-		values := map[string]bool{"trusted-key": true, "require-isolation": true, "repo": true, "policy": true, "isolation": true}
+		values := map[string]bool{"trusted-key": true, "require-isolation": true, "repo": true, "policy": true, "isolation": true, "base": true}
 		if err := fs.Parse(flagsFirst(args, values)); err != nil {
 			return 2
 		}
@@ -279,6 +292,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return 2
 		}
 		r.Bundle = fs.Arg(0)
+		if !r.Replay && (r.Repo != "" || r.PolicyFile != "" || r.Base != "") {
+			fmt.Fprintln(stderr, "--repo, --policy and --base only apply with --replay")
+			return 2
+		}
 		rep, err := app.Verify(ctx, r, stdout)
 		if err != nil {
 			fmt.Fprintln(stderr, "REJECTED:", err)

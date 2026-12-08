@@ -33,6 +33,10 @@ Date: 2026-12-08 · Status: accepted · Supersedes items 5, 7 and 8 of ADR-0001
    become resumable.
 8. **A tree for a Git commit is `git archive` output with line-ending
    conversion disabled**, so a commit has one tree digest on every platform.
+   *Replaced after the audit of 2026-12-08 (finding A-01):* `git archive`
+   obeys `.gitattributes` in the commit, which let a commit hide files from
+   the scope gate. The tree is now read blob by blob from the object
+   database; see section 3 of the specification.
 
 ## Consequences
 

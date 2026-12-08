@@ -18,7 +18,7 @@ NF-020,F1,Container isolation: pinned image and no network and single mount,NF-0
 NF-021,F1,Trusted key pinning and in-toto/DSSE evidence format,NF-015,AT-02,done
 NF-022,F1,F1 acceptance run and independent repeat,NF-019;NF-020;NF-021,AT-01;AT-04,todo
 NF-030,F2,Model gateway: budget cap and usage records,NF-022,AT-13,todo
-NF-031,F2,Command or agent as the worker with apply to a branch,NF-030,AT-14,done
+NF-031,F2,Command or agent as the worker with apply to a branch,NF-021,AT-14,done
 NF-032,F2,Agent confined to a container with tool boundaries enforced outside it,NF-031,AT-13,todo
 NF-033,F2,Credential and host path redaction in stored logs,NF-015,AT-26,done
 NF-034,F2,Attest a commit of the user's own repository under base-commit policy,NF-020,AT-14,done
@@ -59,3 +59,14 @@ NF-091,F5,Parallel dependent work packages,NF-081,,todo
 NF-092,F5,Scoped repository context index,NF-081,,todo
 NF-093,F5,Recipe sharing between teams,NF-081,,todo
 NF-094,F5,Additional agent adapters,NF-081,,todo
+NF-095,F1,Audit A-08: file modes in the tree digest and change list (evidence format change),NF-015,,todo
+NF-096,F1,Audit A-09: per-phase module and build caches that untrusted code cannot reach,NF-015,,todo
+NF-097,F1,Audit A-03: signing key out of reach of the worker (separate signer or keystore),NF-032,,todo
+NF-098,F1,Audit A-05: kill leftover processes on Windows with a job object,NF-015,,todo
+NF-099,F1,Audit A-15: redaction of encoded and split secrets and of truncated output,NF-015,,todo
+NF-100,F1,Audit B-12 and B-24: distinct exit codes and machine-readable output,NF-015,,todo
+NF-101,F2,Audit B-09 and B-18: CI evidence built from the base revision; release job split and pinned,NF-037,,todo
+NF-102,F2,Audit B-13: a test named after every acceptance case marked done; MCP parity test (AT-27),NF-036,AT-27,todo
+NF-103,F1,Audit B-22: revision member and compatibility policy for the evidence format,NF-095,,todo
+NF-104,F1,Audit A-17 to A-19 and B-15 remainder: Windows PATH case and path aliases; verified diff; journal retention,NF-015,,todo
+NF-105,F1,Human security review and fuzzing of the verifier and the policy parser,NF-095,,todo

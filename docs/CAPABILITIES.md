@@ -19,7 +19,7 @@ Today it covers implementation by an external agent, and verification.
 | Security and policy | Policy from the base commit only; allowed and protected paths; policy file self-protected; strict parsing | Approval bound to exact candidate (NF-054) |
 | Workspace isolation | Fresh copy per phase; worker never shares a directory with the verifier; base re-digested after the worker | — |
 | Execution sandbox | Container per check: no network, single mount, dropped capabilities, pinned image. Host process as the default | Agent confined too (NF-032); egress policy (NF-072) |
-| Git handling | Exact commits via `git archive`; revisions validated; commit built on a private index and checked against the evidence | Symbolic links and submodules (not scheduled) |
+| Git handling | Exact commits read blob by blob from the object database, so attributes in a commit cannot hide or rewrite files; revisions validated; commit built on a private index and checked against the evidence | Symbolic links and submodules (not scheduled) |
 | Agent runtime | Any command as the worker, minimal environment, timeout with process-tree kill | Tool boundaries enforced outside the agent (NF-032) |
 | Secrets | Host credentials dropped from workers and checks; known token formats and passed values redacted from stored output | Credentials held by a gateway, never by the agent (NF-030) |
 | Recovery | Durable run journal; killed run reported as interrupted; bundle appears atomically | Resume from the last completed step, with fencing (NF-018) |

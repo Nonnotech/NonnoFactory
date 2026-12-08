@@ -38,6 +38,9 @@ jobs:
           # On Linux the container path must run; elsewhere it may be skipped.
           if [ "$RUNNER_OS" = "Linux" ]; then export NONNOFACTORY_REQUIRE_CONTAINER=1; fi
           go test ./...
+      - name: Race detector
+        if: runner.os == 'Linux'
+        run: go test -race ./...
       - name: Demo from the normal entry point
         shell: bash
         run: |
@@ -146,10 +149,14 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          OPENED_BY: ${{ github.event.pull_request.user.login }}
         run: |
+          # Dependabot cannot sign off. It is recognised by the account that
+          # opened the pull request, which GitHub sets, never by the author
+          # name of a commit, which anyone can set.
+          if [ "$OPENED_BY" = "dependabot[bot]" ]; then exit 0; fi
           missing=0
           for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
-            if [ "$(git log -1 --format=%an "$c")" = "dependabot[bot]" ]; then continue; fi
             if ! git log -1 --format=%B "$c" | grep -qE '^Signed-off-by: .+ <.+>$'; then
               echo "::error::commit $c has no Signed-off-by line (use: git commit -s)"
               missing=1

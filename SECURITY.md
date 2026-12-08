@@ -51,9 +51,26 @@ treated as high severity:
 - The local signing key is stored unencrypted in the user's configuration
   directory. It is created with owner-only permissions on Unix; on Windows
   it relies on the access control of the user profile.
-- The command given to `run` executes on your machine as you, with a minimal
-  environment. NonnoFactory protects the evidence from it, not the machine.
-  Run agents you would run anyway.
+- **Anything that runs as you can read that key.** The command given to
+  `run`, and code under test in process isolation, run as your user. They
+  can read the signing key and then sign whatever they like. NonnoFactory
+  keeps the key out of every log and refuses to write a bundle whose files
+  contain it, but it cannot stop it being read or sent elsewhere. Evidence
+  signed on a machine that ran untrusted code in process isolation is only
+  as trustworthy as that code. For evidence others rely on, run the checks
+  with `--isolation container` and do not run untrusted agents under the
+  account that holds the key. Confining the agent itself is not implemented.
+- The command given to `run` executes on your machine as you, with a reduced
+  environment. NonnoFactory protects neither the machine nor, in process
+  isolation, the signing key from it. Run agents you would run anyway.
+- Processes that a worker or a check leaves behind are killed when it exits
+  on Unix if they stayed in its process group; a process that detached
+  itself, and any leftover process on Windows, is not. The factory therefore
+  digests every tree again before it relies on it, and fails the run if a
+  tree changed, but a leftover process can still make runs fail.
+- Replay executes code from your repository's policy and, for the built-in
+  fixture, the candidate. It refuses to do so for a bundle whose signer you
+  did not pin unless you name the base commit yourself.
 - Credential redaction is pattern based. It removes known token formats and
   the values of passed variables, not secrets it cannot recognise.
 - A policy is trusted as written. `attest` runs its commands on your

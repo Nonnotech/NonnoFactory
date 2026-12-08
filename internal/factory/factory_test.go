@@ -148,7 +148,7 @@ func mustReject(t *testing.T, dir, wantSubstring string) {
 }
 
 func replay(dir string, m *evidence.Manifest, repo string) error {
-	return Replay(context.Background(), dir, m, ReplayOptions{Common: Common{CacheDir: cacheDir()}, Repo: repo})
+	return Replay(context.Background(), dir, m, ReplayOptions{Common: Common{CacheDir: cacheDir()}, Repo: repo, SignerPinned: true})
 }
 
 // AT-01, AT-02: red on base, green on candidate, bundle verifies offline and replays.
@@ -496,7 +496,7 @@ func TestRunsAreJournaled(t *testing.T) {
 	Run(context.Background(), Options{Common: c, Fixture: slugify(t), Adapter: funcAdapter(func(dir string) error {
 		return os.Remove(filepath.Join(dir, "slug_test.go"))
 	})})
-	recs, err := j.List(time.Now())
+	recs, _, err := j.List(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,13 +527,13 @@ func TestKilledRunLeavesNoEvidenceAndIsInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !res.TimedOut {
-		t.Skipf("the worker finished before it could be killed:\n%s", res.Output)
+		t.Fatalf("the worker finished before it could be killed, so nothing was tested:\n%s", res.Output)
 	}
 	if entries, _ := os.ReadDir(out); len(entries) != 0 {
 		t.Fatalf("a killed run must leave no bundle, found %v", entries)
 	}
 	j := runlog.Open(state)
-	recs, err := j.List(time.Now().Add(runlog.StaleAfter + time.Second))
+	recs, _, err := j.List(time.Now().Add(runlog.StaleAfter + time.Second))
 	if err != nil || len(recs) != 1 {
 		t.Fatalf("want one journal record, got %v %v", recs, err)
 	}

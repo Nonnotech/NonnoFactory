@@ -79,8 +79,12 @@ func DigestOf(files map[string]string) string {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
-// Copy copies the regular files under src into dst, which is created.
-// A top-level .git directory is skipped.
+// Copy copies the regular files under src into dst. A top-level .git
+// directory is skipped.
+//
+// dst must not exist, and nothing in it may exist by the time it is written:
+// a directory or file that somebody else put there first is an error, not
+// something to merge with. The parent of dst must exist.
 func Copy(src, dst string) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -95,7 +99,7 @@ func Copy(src, dst string) error {
 			if filepath.ToSlash(rel) == ".git" {
 				return filepath.SkipDir
 			}
-			return os.MkdirAll(target, 0o755)
+			return os.Mkdir(target, 0o755)
 		}
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("workspace: %s is not a regular file", filepath.ToSlash(rel))
@@ -109,6 +113,14 @@ func Copy(src, dst string) error {
 		if info, err := d.Info(); err == nil && info.Mode()&0o111 != 0 {
 			mode = 0o755
 		}
-		return os.WriteFile(target, b, mode)
+		f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(b); err != nil {
+			f.Close()
+			return err
+		}
+		return f.Close()
 	})
 }

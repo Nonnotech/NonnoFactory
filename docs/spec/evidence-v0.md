@@ -32,7 +32,14 @@ Every file other than `attestation.dsse.json` and `public-key.json` MUST be
 listed in `predicate.artifacts`. A verifier MUST reject a bundle that
 contains an unlisted file, a missing file, a digest mismatch, a symbolic
 link, or an artifact name that is absolute, contains `..`, a backslash or a
-colon.
+colon. No directory of a bundle is exempt from this, whatever its name. A
+file under `files/` MUST be the post-image of a change. A verifier MAY refuse
+a bundle that holds a file larger than a limit it states; the reference
+verifier's limit is 256 MiB per file.
+
+All JSON in a bundle is read strictly: unknown members, a member named twice
+in one object, and anything after the single JSON value are errors. Base64
+is the standard alphabet with canonical padding and no line breaks.
 
 ## 3. Envelope, statement and digests
 
@@ -76,9 +83,14 @@ digest is the SHA-256 of the concatenation, for each file in order, of:
 
 File modes are not part of the digest. Symbolic links MUST cause an error.
 
-For a Git source, the tree of a commit is the output of `git archive` for
-that commit with `core.autocrlf=false`, so one commit gives one tree on
-every platform.
+For a Git source, the tree of a commit is the set of blobs the commit's
+tree object names, byte for byte as stored: no line-ending conversion, no
+filter, and no attribute found in the repository applies. One commit gives
+one tree on every platform, and a commit cannot use `.gitattributes`
+(`export-ignore`, `export-subst`, `ident`, `eol`, filters) to hide a file
+or alter its content. An implementation MUST NOT obtain the tree with
+`git archive`. A tree entry that is not a regular file (a symbolic link or
+a submodule) MUST cause an error.
 
 Inside the predicate, digests are written `sha256:<64 lowercase hex>`.
 In-toto digest sets (subjects and artifacts) hold bare hex, as in-toto
@@ -147,9 +159,13 @@ ones and are compared case-insensitively.
 it, such as "the tests pass" or a cost figure, is a claim, not evidence.
 
 `regression_proof` true means a check failed on the base and the checks pass
-on the candidate: the change fixed something observable. False with a
-`verified` verdict means the checks passed on both: no regression was
-introduced, and nothing more is claimed.
+on the candidate: the change fixed something observable. It is never true
+with a `failed` verdict. False with a `verified` verdict means the checks
+passed on both: no regression was introduced, and nothing more is claimed.
+
+`task.title`, `task.id`, `adapter.name`, `adapter.kind`, `run_id` and
+`tool.version` are single lines without control characters. `candidate.changes`
+is sorted bytewise by path and names each path once.
 
 ## 5. Signer
 
@@ -171,27 +187,33 @@ A verifier MUST check, and fail on the first violation of:
    least one envelope signature by that key verifies over the payload.
 3. Known statement type and predicate type; no unknown members anywhere.
 4. The subject list is exactly the one implied by the predicate.
-5. Artifact set and digests (section 2).
+5. Artifact set and digests (section 2). Each artifact carries exactly one
+   digest, `sha256`.
 6. The policy is well formed and `policy.digest` recomputes.
 7. `source.kind` is known. A Git source names the full base commit id, and
    the candidate commit id when the candidate is a commit; a fixture source
    names none.
 8. Every change path is matched by `allowed_paths` and by no
    `protected_paths` entry, and every post-image digest equals the `sha256`
-   of its change.
+   of its change. The change list is sorted by path without repetition, and
+   every artifact under `files/` is the post-image of a listed change.
 9. Each pair of `phase` and `id` appears at most once in `checks`, `phase`
    is `base` or `candidate`, and every check log, and the worker log when
-   `worker` is present, is a listed artifact.
+   `worker` is present, is a listed artifact that is not a post-image.
 10. For `verdict: "verified"`: for **every** check in `policy.checks` there
     is a `candidate` result whose `tree` equals `candidate.tree`, whose
     `argv` equals the policy argv, with `exit_code` 0 and `timed_out` false.
     A missing check is a failure, not a skip.
-11. `regression_proof` is true only if a `base` check on `source.base_tree`
-    ended with a non-zero exit code and did not time out.
+11. `regression_proof` is true only if the verdict is `verified` and a
+    `base` check on `source.base_tree` ended with a non-zero exit code and
+    did not time out.
 12. `evidence_class` is `fixture` whenever `adapter.kind` is
     `deterministic-fixture`.
 13. If the verifier requires an isolation level, `environment.isolation`
-    equals it.
+    equals it. `container` isolation is claimed only with a `policy.image`.
+14. Every tree digest and file digest in the predicate has the form
+    `sha256:<64 lowercase hex>`, and the descriptive members named in
+    section 4 contain no control characters or line breaks.
 
 ## 7. Replay
 
@@ -205,6 +227,23 @@ digest decides whether the post-images are the ones that were judged.
 A replaying verifier MUST resolve the policy itself, from the same trusted
 source, and MUST require its digest to equal `policy.digest`. It MUST NOT
 execute `argv` read from the bundle.
+
+Replay runs the checks of both phases and MUST fail unless every recorded
+result comes out the same way (passed or not), the verdict agrees, and a
+claimed `regression_proof` is borne out by a failing base check.
+
+Replay executes code, and a bundle whose signer is not pinned is only
+consistent with itself. A replaying verifier MUST therefore not let such a
+bundle decide what runs:
+
+- For a Git source, the commands come from the policy at the base commit.
+  Unless the signer is pinned, the operator MUST name the base commit, and
+  it MUST equal `source.git_commit`.
+- For a fixture source, the candidate is rebuilt from `files/` and then
+  compiled or executed by the checks. Unless the signer is pinned, the
+  candidate tree MUST equal the fixture's own recorded fix.
+
+A key named by the party that supplied the bundle does not pin the signer.
 
 ## 8. What a bundle does not prove
 

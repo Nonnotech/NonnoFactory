@@ -22,4 +22,8 @@ func killTree(cmd *exec.Cmd) {
 	}
 }
 
+// killSurvivors does nothing on Windows: once the parent has exited, its
+// descendants can no longer be found through it. See Run.
+func killSurvivors(int) {}
+
 func containerUser() string { return "" }

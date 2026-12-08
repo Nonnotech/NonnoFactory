@@ -126,8 +126,13 @@ func TestContainerArgsConfineTheCheck(t *testing.T) {
 	if strings.Contains(args, "--privileged") || strings.Count(args, "--volume") != 1 {
 		t.Errorf("container must mount exactly one directory and never be privileged: %s", args)
 	}
-	if _, err := RunContainer(context.Background(), t.TempDir(), []string{"true"}, time.Second, Container{Image: "golang:latest"}); err == nil {
-		t.Error("an image that is not pinned by digest must be refused")
+	for _, image := range []string{"golang:latest", "x@sha256:", "--privileged@sha256:" + strings.Repeat("a", 64)} {
+		_, err := RunContainer(context.Background(), t.TempDir(), []string{"true"}, time.Second, Container{Image: image})
+		// The message is checked so that a missing container runtime cannot
+		// pass for a refusal.
+		if err == nil || !strings.Contains(err.Error(), "not pinned by digest") {
+			t.Errorf("image %q must be refused as unpinned, got %v", image, err)
+		}
 	}
 }
 

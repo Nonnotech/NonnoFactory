@@ -79,7 +79,7 @@ func TestRecordedLiveRunVerifiesAndReplays(t *testing.T) {
 	// And it can still be applied: one commit on the pinned base.
 	exec.Command("git", "-C", repo, "config", "user.name", "Test").Run()
 	exec.Command("git", "-C", repo, "config", "user.email", "test@example.com").Run()
-	applied, err := Apply(context.Background(), goldenBundle, m, repo, "recorded")
+	applied, err := Apply(context.Background(), goldenBundle, m, repo, "recorded", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,12 +1,12 @@
 // Package gitsrc reads exact commits out of a local Git repository.
 //
-// A snapshot of a commit is the output of `git archive` for that commit with
-// automatic line-ending conversion disabled, so the same commit yields the
-// same tree on every platform.
+// A snapshot of a commit is its tree as stored in the object database: no
+// line-ending conversion, no filters and no attributes from the repository
+// apply, so the same commit yields the same tree on every platform.
 package gitsrc
 
 import (
-	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Nonnotech/NonnoFactory/internal/policy"
@@ -29,7 +30,7 @@ func ValidSHA(s string) bool { return shaRE.MatchString(s) }
 func git(ctx context.Context, repo string, args ...string) *exec.Cmd {
 	full := append([]string{"-C", repo, "-c", "core.autocrlf=false", "-c", "core.eol=lf"}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_NO_REPLACE_OBJECTS=1")
 	return cmd
 }
 
@@ -83,19 +84,66 @@ func ReadFile(ctx context.Context, repo, sha, path string) ([]byte, error) {
 	if err := policy.ValidRelPath(path); err != nil {
 		return nil, err
 	}
-	return run(git(ctx, repo, "show", sha+":"+path))
+	return run(git(ctx, repo, "cat-file", "blob", sha+":"+path))
 }
 
-// Export writes the tree of commit sha into dst, which is created.
+// Export writes the tree of commit sha into dst, which must not exist.
+//
+// The tree is read entry by entry from the object database. `git archive`
+// is deliberately not used: it obeys .gitattributes found in the commit
+// (export-ignore, export-subst, ident, eol, filters), so a commit could hide
+// files from the snapshot or change their content.
+//
 // Symbolic links and submodules are not supported and cause an error.
 func Export(ctx context.Context, repo, sha, dst string) error {
 	if !ValidSHA(sha) {
 		return fmt.Errorf("invalid commit id %q", sha)
 	}
-	if err := os.MkdirAll(dst, 0o755); err != nil {
+	if err := os.Mkdir(dst, 0o755); err != nil {
 		return err
 	}
-	cmd := git(ctx, repo, "archive", "--format=tar", sha)
+	listing, err := run(git(ctx, repo, "ls-tree", "-r", "-z", "--full-tree", sha))
+	if err != nil {
+		return err
+	}
+	type entry struct {
+		path, blob string
+		mode       os.FileMode
+	}
+	var entries []entry
+	var ids bytes.Buffer
+	for _, rec := range bytes.Split(listing, []byte{0}) {
+		if len(rec) == 0 {
+			continue
+		}
+		meta, path, ok := strings.Cut(string(rec), "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 3 {
+			return fmt.Errorf("unexpected tree entry %q", rec)
+		}
+		if err := policy.ValidRelPath(path); err != nil {
+			return fmt.Errorf("commit contains an unsupported path: %w", err)
+		}
+		var mode os.FileMode
+		switch {
+		case f[0] == "100644" && f[1] == "blob":
+			mode = 0o644
+		case f[0] == "100755" && f[1] == "blob":
+			mode = 0o755
+		default:
+			return fmt.Errorf("commit contains %s (mode %s), which is not a regular file; symbolic links and submodules are not supported yet", path, f[0])
+		}
+		if !ValidSHA(f[2]) {
+			return fmt.Errorf("unexpected object name %q", f[2])
+		}
+		entries = append(entries, entry{path, f[2], mode})
+		ids.WriteString(f[2] + "\n")
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	cmd := git(ctx, repo, "cat-file", "--batch")
+	cmd.Stdin = &ids
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -105,63 +153,53 @@ func Export(ctx context.Context, repo, sha, dst string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("git: %w", err)
 	}
-	untarErr := untar(stdout, dst)
+	writeErr := writeBlobs(bufio.NewReader(stdout), dst, len(entries), func(i int) (string, string, os.FileMode) {
+		return entries[i].path, entries[i].blob, entries[i].mode
+	})
 	io.Copy(io.Discard, stdout)
-	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("git archive: %s", strings.TrimSpace(firstNonEmpty(stderr.String(), err.Error())))
+	if err := cmd.Wait(); err != nil && writeErr == nil {
+		return fmt.Errorf("git cat-file: %s", strings.TrimSpace(firstNonEmpty(stderr.String(), err.Error())))
 	}
-	return untarErr
+	return writeErr
 }
 
-func untar(r io.Reader, dst string) error {
-	tr := tar.NewReader(r)
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
+// writeBlobs reads n records of `git cat-file --batch` output and writes each
+// as the file named by entry(i).
+func writeBlobs(r *bufio.Reader, dst string, n int, entry func(int) (path, blob string, mode os.FileMode)) error {
+	for i := 0; i < n; i++ {
+		path, blob, mode := entry(i)
+		header, err := r.ReadString('\n')
+		if err != nil {
+			return fmt.Errorf("git cat-file: %w", err)
 		}
+		f := strings.Fields(header)
+		if len(f) != 3 || f[0] != blob || f[1] != "blob" {
+			return fmt.Errorf("git cat-file: unexpected answer %q for %s", strings.TrimSpace(header), path)
+		}
+		size, err := strconv.ParseInt(f[2], 10, 64)
+		if err != nil || size < 0 {
+			return fmt.Errorf("git cat-file: unexpected size %q", f[2])
+		}
+		target := filepath.Join(dst, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 		if err != nil {
 			return err
 		}
-		if h.Typeflag == tar.TypeXGlobalHeader {
-			continue
+		if _, err := io.CopyN(out, r, size); err != nil {
+			out.Close()
+			return err
 		}
-		name := strings.TrimSuffix(h.Name, "/")
-		if name == "" {
-			continue
+		if err := out.Close(); err != nil {
+			return err
 		}
-		if err := policy.ValidRelPath(name); err != nil {
-			return fmt.Errorf("commit contains an unsupported path: %w", err)
-		}
-		target := filepath.Join(dst, filepath.FromSlash(name))
-		switch h.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			mode := os.FileMode(0o644)
-			if h.Mode&0o111 != 0 {
-				mode = 0o755
-			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(f, tr); err != nil {
-				f.Close()
-				return err
-			}
-			if err := f.Close(); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("commit contains %s, which is not a regular file; symbolic links and submodules are not supported yet", name)
+		if b, err := r.ReadByte(); err != nil || b != '\n' {
+			return errors.New("git cat-file: malformed record")
 		}
 	}
+	return nil
 }
 
 // FileChange is one path to write or remove when building a commit.

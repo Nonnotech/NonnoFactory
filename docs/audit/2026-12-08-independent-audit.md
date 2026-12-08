@@ -221,6 +221,43 @@ Dependencies run top to bottom; items on one line are independent.
 
 ## Remediation status
 
+Updated by the remediation change that follows this record. "Fixed" means
+the reproduction was repeated against the new build and no longer works, or,
+for findings confirmed by reading only, that a test now fails without the fix.
+
 | Finding | Status | Covered by |
 | --- | --- | --- |
-| all | open at `10759b8` | — |
+| A-01, A-06 | fixed; attack repeated, now a scope rejection | `TestAttributesInTheCandidateCannotHideFiles`, `TestExportedContentIsTheStoredBlob`, `TestSubmoduleEntryIsRefused` |
+| A-02 | fixed; attack repeated, verdict now `failed` | `TestWorkerCannotPlantFilesInTheCandidate`, `TestCopyRefusesAnExistingDestination` |
+| A-03 / B-02 | **partly fixed.** The key no longer reaches any artifact or error text; attack repeated. A worker in process isolation can still read the key and use it elsewhere | `TestSigningKeyNeverReachesAnArtifact`; open as NF-097 |
+| A-04 | fixed; attack repeated, replay refused before any command | `TestReplayOfAnUnpinnedRepositoryBundleNeedsTheBase` |
+| B-01 | fixed | `TestReplayOfAnUnpinnedFixtureBundleRunsNoForeignCode` (at the replay layer; no test drives it through the MCP transport) |
+| A-05 | **partly fixed.** One copy per check; snapshots digested again after the checks; leftover processes killed on Unix when in the process group. A process that detaches, or any leftover on Windows, can still make a run fail, and a race between the last digest and the reading of a file remains possible in process isolation | `TestChecksDoNotShareATree`, `TestCheckThatRewritesTheSnapshotFailsTheRun`; open as NF-098 |
+| A-07 | fixed | `TestApplyRefusesABundleMadeUnderAnotherPolicy` |
+| A-10 / B-14 | fixed, except that replay isolation still defaults to process | `TestReplayChecksTheRegressionClaim` |
+| A-11 | fixed for `regression_proof`; container exit 126/127 unchanged | `TestWorkerCannotPlantFilesInTheCandidate`, `TestVerifierStrictness` |
+| A-12 | fixed; attack repeated | `TestVerifierStrictness` |
+| A-13 | fixed for digests, repeated changes, stray `files/`, logs pointing at post-images, container without image; extra digest algorithms rejected | `TestVerifierStrictness` |
+| A-14 | fixed for trailing data, repeated members and base64; member names are still matched without regard to case | `TestVerifierStrictness`, `TestParseIsStrict` |
+| A-15 | **partly fixed.** Secrets are redacted before paths; a bundle whose files contain a passed value is refused. Encoded or split secrets and truncation before redaction are open | `TestPassedSecretInAChangedFileStopsTheBundle`; open as NF-099 |
+| A-16 | fixed for image validation; the mount is still read-write and Windows still runs as the container's default user | `TestImageMustBeAPlainPinnedReference` |
+| A-20 / B-16 | fixed for the unpinned-image test, the vacuous journal assertion and the kill test; silent skips without Go or Git, and thin CLI tests, are open | the tests themselves; NF-102 |
+| B-03 | fixed; build repeated, reports the given version | `TestBuildTimeVersionIsReported` |
+| B-04 | fixed | `TestFinalStatusIsRecordedWhileARecordIsBeingRead` |
+| B-05 | fixed in code; no test sends a termination signal | — |
+| B-06 | fixed for waiting on input; a tool call in progress still cannot be cancelled by the client | `TestServeStopsWhenCancelled` |
+| B-07 | fixed for the output directory and network paths; results still contain absolute paths, and any local directory can be named for reading | `TestClientCannotChooseTheOutputDirectory` |
+| B-08 | fixed for creation; the mode of an existing key is still not checked, and there is no rotation command | `TestConcurrentFirstUseYieldsOneKey` |
+| B-10 | fixed in the workflow; not exercised until a pull request runs it | — |
+| B-11 | fixed at the print sites named and in the verifier | `TestPrintable`, `TestVerifierStrictness` |
+| B-13 | corrected in the README and backlog; AT-27 has no parity test | NF-102 |
+| B-15 | fixed for corrupt records; retention, clock changes and run id collisions are open | `TestCorruptRecordDoesNotHideTheOthers`; NF-104 |
+| B-17 | fixed for batches, wrong version, client responses and line length; tools remain callable before `initialize` | `TestProtocolEdgeCases` |
+| B-18 | race detector added to CI and the release flag corrected; job split and version pinning are open | NF-101 |
+| B-19, B-20, B-21 | fixed in documentation, `doctor` and flag handling | `TestReplayOnlyFlagsNeedReplay` |
+| A-08, A-09, A-17, A-18, A-19, B-09, B-12, B-22, B-23, B-24, B-25, B-26 | **open** | NF-095, NF-096, NF-100, NF-101, NF-103, NF-104 |
+
+Still unproven after remediation: everything under "Dimensions with nothing
+demonstrated", the behaviour on macOS beyond the test suite, and the absence
+of further defects of the kinds found here. The fixes were written by the
+same author as the defects and have been reviewed by nobody else.
