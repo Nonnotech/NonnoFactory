@@ -37,8 +37,39 @@ func agentMain(mode string) int {
 	case "fail":
 		return 7
 	case "idle":
+	case "plant":
+		// Leave the bug in place and try to plant a test that always passes
+		// where the factory might build its candidate.
+		pass := []byte("package slug\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) { os.Exit(0) }\n")
+		for _, d := range []string{"../candidate", "../verify-candidate", "../verify-candidate-0"} {
+			os.MkdirAll(d, 0o755)
+			os.WriteFile(d+"/zz_test.go", pass, 0o644)
+		}
+		appendTo("slug.go", "\n// touched\n")
+	case "printkey", "printkey-fail", "writekey":
+		key, _ := os.ReadFile(os.Getenv("FACTORY_HELPER_KEYFILE"))
+		fmt.Printf("found a key: %s", key)
+		if mode == "printkey-fail" {
+			return 7
+		}
+		if err := fx.Adapter().Propose(context.Background(), fx.Task, "."); err != nil {
+			return 4
+		}
+		if mode == "writekey" {
+			appendTo("slug.go", "\n// "+strings.TrimSpace(string(key))+"\n")
+		}
+	case "writesecret":
+		if err := fx.Adapter().Propose(context.Background(), fx.Task, "."); err != nil {
+			return 4
+		}
+		appendTo("slug.go", "\n// "+os.Getenv("FAKE_API_KEY")+"\n")
 	}
 	return 0
+}
+
+func appendTo(path, text string) {
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, append(b, []byte(text)...), 0o644)
 }
 
 func runAgent(t *testing.T, r testRepo, base, mode string) (*Result, error) {
@@ -104,7 +135,7 @@ func TestAgentRunFromTaskToBranch(t *testing.T) {
 	}
 
 	// Apply: one commit on top of the base, on a new branch; nothing else moves.
-	applied, err := Apply(context.Background(), res.BundleDir, rep.Manifest, r.dir, "agent/fix")
+	applied, err := Apply(context.Background(), res.BundleDir, rep.Manifest, r.dir, "agent/fix", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +165,7 @@ func TestAgentRunFromTaskToBranch(t *testing.T) {
 	if again.Manifest.Candidate.Tree != m.Candidate.Tree {
 		t.Fatal("the applied commit is not the judged candidate")
 	}
-	if _, err := Apply(context.Background(), res.BundleDir, rep.Manifest, r.dir, "agent/fix"); err == nil {
+	if _, err := Apply(context.Background(), res.BundleDir, rep.Manifest, r.dir, "agent/fix", ""); err == nil {
 		t.Error("applying onto an existing branch must fail")
 	}
 }
@@ -164,12 +195,12 @@ func TestAgentThatCheatsOrFailsProducesNoEvidence(t *testing.T) {
 
 func TestApplyRefusesWhatWasNotVerified(t *testing.T) {
 	res, _ := verified(t) // a fixture bundle
-	if _, err := Apply(context.Background(), res.BundleDir, res.Manifest, t.TempDir(), ""); err == nil {
+	if _, err := Apply(context.Background(), res.BundleDir, res.Manifest, t.TempDir(), "", ""); err == nil {
 		t.Error("a fixture bundle cannot be applied to a repository")
 	}
 	failed := *res.Manifest
 	failed.Verdict = evidence.VerdictFailed
-	if _, err := Apply(context.Background(), res.BundleDir, &failed, t.TempDir(), ""); err == nil {
+	if _, err := Apply(context.Background(), res.BundleDir, &failed, t.TempDir(), "", ""); err == nil {
 		t.Error("a failed candidate must not be applied")
 	}
 }

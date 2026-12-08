@@ -8,6 +8,40 @@ contain breaking changes. The evidence bundle format is versioned separately
 
 ## [Unreleased]
 
+### Security
+
+Fixes for the findings of the
+[independent audit of 2026-12-08](docs/audit/2026-12-08-independent-audit.md).
+
+- A commit can no longer hide files from the scope gate or rewrite them
+  with `.gitattributes`: trees are read from the object database, not with
+  `git archive`. Submodule entries are refused.
+- A worker can no longer plant files in the candidate. The candidate must
+  equal the files that passed the scope gate, copies never merge into an
+  existing directory, and the worker has a directory tree of its own.
+- Every check runs on its own copy of the tree, and a snapshot that changed
+  while checks ran fails the run.
+- `verify --replay` refuses to run anything chosen only by a bundle whose
+  signer is not pinned. Name the base with `--base`, or pin the signer.
+  Over MCP, only the fixture's recorded fix can be replayed.
+- `apply` takes its path scope from the repository's policy, not from the
+  bundle.
+- The signing key is removed from logs, and no bundle is written when a
+  file contains it or the value of a variable passed to the worker.
+- The verifier rejects unlisted files in any directory, trailing data,
+  repeated JSON members, malformed digests, control characters in
+  descriptive members and several inconsistent statements it used to accept.
+- Container images must be plain references pinned by a full digest.
+
+### Changed
+
+- **Breaking:** `verify --replay` on a repository bundle needs
+  `--trusted-key` or `--base`. Replay also re-runs the base checks.
+- **Breaking:** the MCP tool `demo_run` no longer takes `out_dir`.
+- The version given at build time is now reported (it was ignored).
+- `nonnofactory runs` lists the readable records when one is corrupt.
+- Termination signals cancel a run like an interrupt does.
+
 ### Added
 
 - `nonnofactory attest`: evidence about a commit in a local Git repository,

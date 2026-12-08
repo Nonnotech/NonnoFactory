@@ -27,6 +27,7 @@ type Fixture struct {
 	Task     adapter.Task
 	Policy   policy.Policy
 	BaseTree string // pinned tree digest of the materialized base
+	FixTree  string // pinned tree digest of the base with the recorded fix
 
 	// The same fixture as a small Git repository, for runs with a real agent.
 	Issue      string // the task, written to ISSUE.md
@@ -52,6 +53,7 @@ var fixtures = map[string]Fixture{
 			Image: "golang:1.24-alpine@sha256:8bee1901f1e530bfb4a7850aa7a479d17ae3a18beb6e09064ed54cfd245b7191",
 		}.Sealed(),
 		BaseTree: "sha256:018dbef8441c16790cbbe31615a20045a061215170c7d7fcf4ab31f6eca92561",
+		FixTree:  "sha256:c6c123b15bd494027451cbc1ba837e2c4224c08da6acda3221ada894b3782133",
 		Issue: `# Slugify produces repeated and dangling dashes
 
 ` + "`Slugify(\"Hello,  World!\")`" + ` returns ` + "`\"hello---world-\"`" + `. It should return ` + "`\"hello-world\"`" + `.

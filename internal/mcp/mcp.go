@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
+	"strings"
 
 	"github.com/Nonnotech/NonnoFactory/internal/app"
 )
@@ -62,9 +64,9 @@ var tools = []tool{
 		Name: "demo_run",
 		Description: "Run the built-in fixture flow: a real failing test on a pinned base, a recorded fix applied by a " +
 			"deterministic adapter, independent checks on the frozen candidate, and a signed evidence bundle. " +
-			"The result is fixture evidence, not evidence about any real repository.",
+			"The result is fixture evidence, not evidence about any real repository. The bundle is written under " +
+			"the server's own state directory; a client does not choose where the server writes.",
 		InputSchema: object(map[string]any{
-			"out_dir":   map[string]any{"type": "string", "description": "Directory for the bundle. Default: .nonnofactory/evidence"},
 			"isolation": map[string]any{"type": "string", "enum": []string{"process", "container"}, "description": "Default: process"},
 		}),
 	},
@@ -72,14 +74,15 @@ var tools = []tool{
 		Name: "evidence_verify",
 		Description: "Verify an evidence bundle offline: signature, artifact digests, policy digest, change scope and " +
 			"the complete expected check set. Without trusted_key the result proves integrity, not origin. " +
-			"With replay, a fixture bundle is rebuilt and its checks re-run from built-in policy. Replay of a " +
-			"repository bundle is not offered over MCP, because it would run commands from a policy the client " +
-			"chooses; use the CLI for that.",
+			"With replay, the checks are re-run from built-in policy, and only for a bundle whose candidate is " +
+			"the recorded fix of the built-in fixture: any other candidate is code the client supplied, and a " +
+			"key the client names proves nothing to the server. Replay of a repository bundle is not offered " +
+			"over MCP either, because it would run commands from a policy the client chooses; use the CLI.",
 		InputSchema: object(map[string]any{
 			"bundle_dir":        map[string]any{"type": "string", "description": "Path of the bundle directory"},
 			"trusted_key":       map[string]any{"type": "string", "description": "Key id (sha256:…) the bundle must be signed with"},
 			"require_isolation": map[string]any{"type": "string", "enum": []string{"process", "container"}, "description": "Reject evidence produced with another isolation"},
-			"replay":            map[string]any{"type": "boolean", "description": "Re-run the checks (fixture bundles only)"},
+			"replay":            map[string]any{"type": "boolean", "description": "Re-run the checks (only the recorded fix of the built-in fixture)"},
 		}, "bundle_dir"),
 	},
 }
@@ -115,13 +118,16 @@ func callTool(ctx context.Context, name string, args json.RawMessage) (map[strin
 
 	case "demo_run":
 		var a struct {
-			OutDir    string `json:"out_dir"`
 			Isolation string `json:"isolation"`
 		}
 		if err := strictArgs(args, &a); err != nil {
 			return badArgs(err)
 		}
-		res, err := app.Demo(ctx, a.OutDir, a.Isolation, &out)
+		state, err := app.StateDir()
+		if err != nil {
+			return textResult("error: "+err.Error(), true), nil
+		}
+		res, err := app.Demo(ctx, filepath.Join(state, "evidence"), a.Isolation, &out)
 		if err != nil {
 			return textResult(out.String()+"error: "+err.Error(), true), nil
 		}
@@ -141,10 +147,16 @@ func callTool(ctx context.Context, name string, args json.RawMessage) (map[strin
 		if a.BundleDir == "" {
 			return badArgs(errors.New("bundle_dir is required"))
 		}
+		if strings.HasPrefix(a.BundleDir, `\\`) || strings.HasPrefix(a.BundleDir, "//") {
+			return badArgs(errors.New("bundle_dir must be a local path, not a network or device path"))
+		}
 		// No Repo and no PolicyFile: replay can only use built-in fixture
-		// policy, so a client can never choose the commands that run.
+		// policy, so a client can never choose the commands that run. The key
+		// is the client's choice too, so it does not make the bundle's code
+		// trusted: replay is limited to the recorded fix.
 		rep, err := app.Verify(ctx, app.VerifyRequest{
 			Bundle: a.BundleDir, TrustedKey: a.TrustedKey, RequireIsolation: a.RequireIsolation, Replay: a.Replay,
+			KeyChosenByClient: true,
 		}, &out)
 		if err != nil {
 			return textResult(out.String()+"REJECTED: "+err.Error(), true), nil
@@ -191,36 +203,110 @@ func handle(ctx context.Context, req request) (any, *rpcError) {
 	return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}
 }
 
+// MaxMessage bounds one request line. A longer line is answered with an
+// error and skipped, so a client cannot make the server buffer without limit.
+const MaxMessage = 4 << 20
+
+type inbound struct {
+	line    []byte
+	tooLong bool
+	err     error
+}
+
+// readLines delivers the lines of in. It runs in its own goroutine so that
+// Serve can stop waiting when it is cancelled; the goroutine itself ends
+// when in is closed.
+func readLines(in io.Reader, ch chan<- inbound) {
+	r := bufio.NewReaderSize(in, 64<<10)
+	for {
+		var line []byte
+		tooLong := false
+		for {
+			part, err := r.ReadSlice('\n')
+			if !tooLong {
+				if len(line)+len(part) > MaxMessage {
+					tooLong, line = true, nil
+				} else {
+					line = append(line, part...)
+				}
+			}
+			if errors.Is(err, bufio.ErrBufferFull) {
+				continue
+			}
+			if tooLong || len(line) > 0 {
+				ch <- inbound{line: line, tooLong: tooLong}
+			}
+			if err != nil {
+				ch <- inbound{err: err}
+				return
+			}
+			break
+		}
+	}
+}
+
+func rpcFail(id json.RawMessage, code int, msg string) response {
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	return response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: msg}}
+}
+
+// answer returns the response to one line, or nil when none is due.
+func answer(ctx context.Context, line []byte) *response {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return nil
+	}
+	if line[0] == '[' {
+		r := rpcFail(nil, -32600, "batches are not supported; send one request per line")
+		return &r
+	}
+	var req request
+	if err := json.Unmarshal(line, &req); err != nil {
+		r := rpcFail(nil, -32700, "parse error")
+		return &r
+	}
+	if req.JSONRPC != "2.0" {
+		r := rpcFail(req.ID, -32600, "not a JSON-RPC 2.0 message")
+		return &r
+	}
+	if req.Method == "" || len(req.ID) == 0 {
+		return nil // a response from the client, or a notification
+	}
+	res, rerr := handle(ctx, req)
+	return &response{JSONRPC: "2.0", ID: req.ID, Result: res, Error: rerr}
+}
+
 // Serve reads requests from in and writes responses to out until in is
 // closed or ctx is cancelled.
 func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	r := bufio.NewReader(in)
+	ch := make(chan inbound, 1)
+	go readLines(in, ch)
 	enc := json.NewEncoder(out)
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		line, err := r.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			var req request
-			if jerr := json.Unmarshal(line, &req); jerr != nil || req.JSONRPC != "2.0" {
-				enc.Encode(response{JSONRPC: "2.0", ID: json.RawMessage("null"),
-					Error: &rpcError{Code: -32700, Message: "parse error"}})
-			} else if len(req.ID) == 0 {
-				// Notification: no response.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case m := <-ch:
+			if m.err != nil {
+				if errors.Is(m.err, io.EOF) {
+					return nil
+				}
+				return m.err
+			}
+			var resp *response
+			if m.tooLong {
+				r := rpcFail(nil, -32600, "request too large")
+				resp = &r
 			} else {
-				res, rerr := handle(ctx, req)
-				resp := response{JSONRPC: "2.0", ID: req.ID, Result: res, Error: rerr}
-				if werr := enc.Encode(resp); werr != nil {
-					return werr
+				resp = answer(ctx, m.line)
+			}
+			if resp != nil {
+				if err := enc.Encode(resp); err != nil {
+					return err
 				}
 			}
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
 		}
 	}
 }

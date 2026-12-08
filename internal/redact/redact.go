@@ -60,3 +60,19 @@ func Secrets(out []byte, literals ...string) []byte {
 	}
 	return out
 }
+
+// Printable returns s as one line that is safe to print and to store: line
+// breaks, tabs and control characters, including the escape character that
+// starts terminal control sequences, become spaces. Text from a commit, a
+// task, a bundle or a worker is untrusted and goes through this before it
+// reaches a terminal, a commit message or a client.
+func Printable(s string) string {
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == 0x2028 || r == 0x2029 {
+			r = ' '
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}

@@ -78,7 +78,16 @@ func (j *Journal) write(r Record) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), final)
+	// On Windows the replace fails while another process has the record open
+	// without sharing it for deletion: a reader, an indexer, a scanner. Those
+	// let go within moments, so try again before giving up.
+	for attempt := 0; ; attempt++ {
+		err = os.Rename(tmp.Name(), final)
+		if err == nil || attempt == 40 {
+			return err
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 // Handle is a run in progress.
@@ -146,27 +155,29 @@ func (h *Handle) Finish(status, bundle string, cause error) error {
 	return h.j.write(rec)
 }
 
-// List returns every run, newest first, as seen at time now.
-func (j *Journal) List(now time.Time) ([]Record, error) {
+// List returns every run, newest first, as seen at time now. A record that
+// cannot be read or parsed does not hide the others: it is named in bad.
+func (j *Journal) List(now time.Time) (out []Record, bad []string, err error) {
 	entries, err := os.ReadDir(j.dir)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []Record
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(j.dir, e.Name()))
 		if err != nil {
-			return nil, err
+			bad = append(bad, e.Name()+": "+err.Error())
+			continue
 		}
 		var r Record
-		if err := json.Unmarshal(b, &r); err != nil {
-			return nil, fmt.Errorf("run journal: %s: %w", e.Name(), err)
+		if err := json.Unmarshal(b, &r); err != nil || r.RunID == "" {
+			bad = append(bad, e.Name()+": not a run record")
+			continue
 		}
 		if r.Status == StatusRunning && now.Sub(r.UpdatedAt) > StaleAfter {
 			r.Status = StatusInterrupted
@@ -174,5 +185,5 @@ func (j *Journal) List(now time.Time) ([]Record, error) {
 		out = append(out, r)
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].StartedAt.After(out[b].StartedAt) })
-	return out, nil
+	return out, bad, nil
 }

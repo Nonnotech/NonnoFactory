@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 )
@@ -102,8 +103,67 @@ func (p Policy) Validate() error {
 			return fmt.Errorf("env name %q is not valid", name)
 		}
 	}
-	if p.Image != "" && !strings.Contains(p.Image, "@sha256:") {
-		return fmt.Errorf("image %q must be pinned by digest (name@sha256:…)", p.Image)
+	if p.Image != "" && !imageRE.MatchString(p.Image) {
+		return fmt.Errorf("image %q must be a plain reference pinned by digest (name@sha256:<64 hex digits>)", p.Image)
+	}
+	return nil
+}
+
+var imageRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
+
+// StrictJSON decodes exactly one JSON value from b into v. Unknown members,
+// a member that appears twice in one object, and anything after the value
+// are errors: two readers of the same document must not be able to
+// understand it differently.
+func StrictJSON(b []byte, v any) error {
+	if err := noDuplicateKeys(json.NewDecoder(bytes.NewReader(b))); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("trailing data after the JSON value")
+	}
+	return nil
+}
+
+// noDuplicateKeys reads one value from dec and fails if any object in it
+// names a member twice.
+func noDuplicateKeys(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch tok {
+	case json.Delim('{'):
+		seen := map[string]bool{}
+		for dec.More() {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			name, _ := key.(string)
+			if seen[name] {
+				return fmt.Errorf("member %q appears twice", name)
+			}
+			seen[name] = true
+			if err := noDuplicateKeys(dec); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
+	case json.Delim('['):
+		for dec.More() {
+			if err := noDuplicateKeys(dec); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
 	}
 	return nil
 }
@@ -112,9 +172,7 @@ func (p Policy) Validate() error {
 // file is optional but must be correct when present.
 func Parse(b []byte) (Policy, error) {
 	var p Policy
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
+	if err := StrictJSON(b, &p); err != nil {
 		return Policy{}, fmt.Errorf("policy: %w", err)
 	}
 	if err := p.Validate(); err != nil {

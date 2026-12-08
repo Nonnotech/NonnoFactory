@@ -13,14 +13,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/Nonnotech/NonnoFactory/internal/adapter"
 	"github.com/Nonnotech/NonnoFactory/internal/policy"
+	"github.com/Nonnotech/NonnoFactory/internal/redact"
 	"github.com/Nonnotech/NonnoFactory/internal/workspace"
 )
 
@@ -185,7 +189,26 @@ func LoadOrCreateKey(path string) (ed25519.PrivateKey, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, []byte(hex.EncodeToString(seed)+"\n"), 0o600); err != nil {
+	// Write the whole key to a private temporary file, then link it into
+	// place. Linking fails if the name exists, so of several first runs
+	// exactly one creates the key and the others read it; a crash never
+	// leaves half a key under the final name.
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".signing-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(hex.EncodeToString(seed) + "\n"); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Link(tmp.Name(), path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return LoadOrCreateKey(path)
+		}
 		return nil, err
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
@@ -308,7 +331,7 @@ func readEnvelope(dir string) (payload []byte, env envelope, err error) {
 	if env.PayloadType != PayloadType {
 		return nil, env, fmt.Errorf("unsupported payload type %q", env.PayloadType)
 	}
-	payload, err = base64.StdEncoding.DecodeString(env.Payload)
+	payload, err = b64.DecodeString(env.Payload)
 	if err != nil {
 		return nil, env, errors.New("envelope: malformed payload")
 	}
@@ -347,7 +370,7 @@ func Verify(dir string, opts Options) (*Report, error) {
 	if pk.Alg != "ed25519" {
 		return nil, fmt.Errorf("unsupported signature algorithm %q", pk.Alg)
 	}
-	pub, err := base64.StdEncoding.DecodeString(pk.PublicKey)
+	pub, err := b64.DecodeString(pk.PublicKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return nil, errors.New("public key file: malformed public key")
 	}
@@ -360,7 +383,7 @@ func Verify(dir string, opts Options) (*Report, error) {
 	}
 	signed := false
 	for _, s := range env.Signatures {
-		sig, err := base64.StdEncoding.DecodeString(s.Sig)
+		sig, err := b64.DecodeString(s.Sig)
 		if s.KeyID == keyID && err == nil && ed25519.Verify(pub, pae(env.PayloadType, payload), sig) {
 			signed = true
 		}
@@ -395,20 +418,56 @@ func Verify(dir string, opts Options) (*Report, error) {
 	return &Report{Manifest: m, KeyID: keyID, SignerPinned: opts.TrustedKey != ""}, nil
 }
 
-func strictJSON(b []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if dec.More() {
-		return errors.New("trailing data")
-	}
-	return nil
+func strictJSON(b []byte, v any) error { return policy.StrictJSON(b, v) }
+
+// b64 is strict base64: no line breaks, canonical padding.
+var b64 = base64.StdEncoding.Strict()
+
+// MaxArtifactBytes bounds one file of a bundle. A verifier reads bundles
+// from strangers and must not be made to read without limit.
+const MaxArtifactBytes = 256 << 20
+
+// bundleFiles returns the sha256 of every file under dir. Unlike a source
+// tree, a bundle has no exemptions: every directory is walked, and anything
+// that is not a regular file is an error.
+func bundleFiles(dir string) (map[string]string, error) {
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", rel)
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		h := sha256.New()
+		n, err := io.Copy(h, io.LimitReader(f, MaxArtifactBytes+1))
+		if err != nil {
+			return err
+		}
+		if n > MaxArtifactBytes {
+			return fmt.Errorf("%s is larger than %d bytes", rel, MaxArtifactBytes)
+		}
+		out[rel] = "sha256:" + hex.EncodeToString(h.Sum(nil))
+		return nil
+	})
+	return out, err
 }
 
 func verifyArtifacts(dir string, m *Manifest) error {
-	onDisk, err := workspace.Files(dir)
+	onDisk, err := bundleFiles(dir)
 	if err != nil {
 		return err
 	}
@@ -427,7 +486,7 @@ func verifyArtifacts(dir string, m *Manifest) error {
 		if !ok {
 			return fmt.Errorf("artifact %s is missing", a.Name)
 		}
-		if want, ok := a.Digest["sha256"]; !ok || hexOf(got) != want {
+		if want, ok := a.Digest["sha256"]; !ok || len(a.Digest) != 1 || hexOf(got) != want {
 			return fmt.Errorf("artifact %s does not match its digest", a.Name)
 		}
 	}
@@ -450,6 +509,8 @@ func equalArgv(a, b []string) bool {
 	}
 	return true
 }
+
+var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 var commitChars = "0123456789abcdef"
 
@@ -483,16 +544,32 @@ func verifyClaims(m *Manifest) error {
 	default:
 		return fmt.Errorf("unknown source kind %q", m.Source.Kind)
 	}
+	if !digestRE.MatchString(m.Candidate.Tree) || !digestRE.MatchString(m.Source.BaseTree) {
+		return errors.New("a tree digest is malformed")
+	}
+	for _, s := range []string{m.Task.Title, m.Task.ID, m.Adapter.Name, m.Adapter.Kind, m.RunID, m.Tool.Version} {
+		if s != redact.Printable(s) {
+			return errors.New("a descriptive member contains control characters or line breaks")
+		}
+	}
 	artifacts := map[string]string{}
 	for _, a := range m.Artifacts {
 		artifacts[a.Name] = a.Digest["sha256"]
 	}
-	for _, c := range m.Candidate.Changes {
+	postImages := map[string]bool{}
+	for i, c := range m.Candidate.Changes {
+		if i > 0 && m.Candidate.Changes[i-1].Path >= c.Path {
+			return errors.New("the change list is not sorted by path or names a path twice")
+		}
 		if err := m.Policy.PathAllowed(c.Path); err != nil {
 			return fmt.Errorf("change out of scope: %w", err)
 		}
 		switch c.Status {
 		case "added", "modified":
+			postImages["files/"+c.Path] = true
+			if !digestRE.MatchString(c.SHA256) {
+				return fmt.Errorf("digest of %s is malformed", c.Path)
+			}
 			if got, ok := artifacts["files/"+c.Path]; !ok || got != hexOf(c.SHA256) {
 				return fmt.Errorf("post-image of %s is missing or does not match", c.Path)
 			}
@@ -504,6 +581,11 @@ func verifyClaims(m *Manifest) error {
 			return fmt.Errorf("change %s has unknown status %q", c.Path, c.Status)
 		}
 	}
+	for name := range artifacts {
+		if strings.HasPrefix(name, "files/") && !postImages[name] {
+			return fmt.Errorf("%s is not the post-image of any change", name)
+		}
+	}
 	if m.Adapter.Kind == adapter.KindFixture && m.EvidenceClass != ClassFixture {
 		return errors.New("a deterministic fixture adapter cannot produce live evidence")
 	}
@@ -512,6 +594,9 @@ func verifyClaims(m *Manifest) error {
 	}
 	if iso := m.Environment.Isolation; iso != IsolationProcess && iso != IsolationContainer {
 		return fmt.Errorf("unknown isolation %q", iso)
+	}
+	if m.Environment.Isolation == IsolationContainer && m.Policy.Image == "" {
+		return errors.New("container isolation is claimed but the policy names no image")
 	}
 	if m.Worker != nil {
 		if _, ok := artifacts[m.Worker.Log]; !ok {
@@ -528,6 +613,12 @@ func verifyClaims(m *Manifest) error {
 			return fmt.Errorf("check %s is recorded twice", key)
 		}
 		recorded[key] = true
+		if !digestRE.MatchString(c.Tree) {
+			return fmt.Errorf("check %s names a malformed tree", key)
+		}
+		if strings.HasPrefix(c.Log, "files/") {
+			return fmt.Errorf("log of check %s points at a post-image", key)
+		}
 		if _, ok := artifacts[c.Log]; !ok {
 			return fmt.Errorf("log of check %s is not in the bundle", key)
 		}
@@ -546,6 +637,9 @@ func verifyClaims(m *Manifest) error {
 	}
 
 	if m.RegressionProof {
+		if m.Verdict != VerdictVerified {
+			return errors.New("regression proof claimed for a candidate that was not verified")
+		}
 		red := false
 		for _, c := range m.Checks {
 			if c.Phase == PhaseBase && c.Tree == m.Source.BaseTree && c.ExitCode != 0 && !c.TimedOut {

@@ -2,7 +2,6 @@ package runlog
 
 import (
 	"errors"
-	"os"
 	"testing"
 	"time"
 )
@@ -21,7 +20,7 @@ func TestStatusSurvivesRestart(t *testing.T) {
 	h2, _ := Open(dir).Begin("r2", "attest", "task two")
 	h2.Finish(StatusError, "", errors.New("boom"))
 
-	recs, err := Open(dir).List(time.Now())
+	recs, _, err := Open(dir).List(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +48,11 @@ func TestAbandonedRunIsInterrupted(t *testing.T) {
 	close(h.stop)
 	h.wg.Wait()
 
-	recs, _ := Open(dir).List(time.Now())
+	recs, _, _ := Open(dir).List(time.Now())
 	if recs[0].Status != StatusRunning {
 		t.Fatalf("within the stale window the run is still running, got %s", recs[0].Status)
 	}
-	recs, _ = Open(dir).List(time.Now().Add(StaleAfter + time.Second))
+	recs, _, _ = Open(dir).List(time.Now().Add(StaleAfter + time.Second))
 	if recs[0].Status != StatusInterrupted {
 		t.Fatalf("after the stale window the run must be interrupted, got %s", recs[0].Status)
 	}
@@ -66,9 +65,9 @@ func TestHeartbeatKeepsALongRunAlive(t *testing.T) {
 	dir := t.TempDir()
 	h, _ := Open(dir).Begin("r1", "demo", "task")
 	defer h.Finish(StatusCancelled, "", nil)
-	first, _ := Open(dir).List(time.Now())
+	first, _, _ := Open(dir).List(time.Now())
 	time.Sleep(Heartbeat + time.Second)
-	second, _ := Open(dir).List(time.Now())
+	second, _, _ := Open(dir).List(time.Now())
 	if !second[0].UpdatedAt.After(first[0].UpdatedAt) {
 		t.Fatal("a running record must be renewed")
 	}
@@ -80,7 +79,7 @@ func TestFirstTerminalStatusWins(t *testing.T) {
 	h, _ := Open(dir).Begin("r1", "demo", "task")
 	h.Finish(StatusCancelled, "", nil)
 	h.Finish(StatusVerified, "/late", nil)
-	recs, _ := Open(dir).List(time.Now())
+	recs, _, _ := Open(dir).List(time.Now())
 	if recs[0].Status != StatusCancelled || recs[0].Bundle != "" {
 		t.Fatalf("a cancelled run must stay cancelled: %+v", recs[0])
 	}
@@ -92,12 +91,8 @@ func TestNilJournalAndEmptyDirectory(t *testing.T) {
 	if err != nil || h.Finish(StatusVerified, "", nil) != nil {
 		t.Fatal("a nil journal must be a no-op")
 	}
-	recs, err := Open(t.TempDir() + "/missing").List(time.Now())
+	recs, _, err := Open(t.TempDir() + "/missing").List(time.Now())
 	if err != nil || len(recs) != 0 {
 		t.Fatalf("a missing journal is empty, got %v %v", recs, err)
-	}
-	entries, _ := os.ReadDir(t.TempDir())
-	if len(entries) != 0 {
-		t.Fatal("nothing may be written without a journal")
 	}
 }

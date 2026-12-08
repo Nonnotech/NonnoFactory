@@ -35,7 +35,7 @@ Three entry points use this flow today:
 | --- | --- | --- | --- |
 | Policy | Yes | Command argv, timeouts, allowed and protected paths, image | Anything from the candidate, the task or a model |
 | Orchestrator and run journal | Yes | Run state | Credentials in logs |
-| Worker / candidate | **No** | A copy of one repository | Publish tokens, signing keys |
+| Worker / candidate | **No** | A copy of one repository | Publish tokens. In process isolation it runs as the operator and can read the signing key; only a container keeps the key from it |
 | Verifier | Yes, independent of the worker | A frozen copy of the candidate, trusted policy | The worker's workspace or its claims |
 | Signer | Yes | Private signing key | — |
 | Publisher [F3] | Yes | Scoped repo credentials | Ability to publish anything but the approved commit |

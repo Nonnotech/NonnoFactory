@@ -78,11 +78,16 @@ nonnofactory verify <bundle>                                   # REJECTED
    the checks that judge it, edit a protected test, or widen its own scope;
    such a change is refused and no evidence is written.
 
-4. The reviewer verifies, and can re-run everything from their own clone:
+4. The reviewer verifies, and can re-run the checks on the base and on the
+   candidate from their own clone:
 
    ```sh
    nonnofactory verify <bundle> --trusted-key <key id> --replay --repo .
    ```
+
+   Replay executes the checks of the policy at the base commit. Without
+   `--trusted-key` it therefore asks you to name that base yourself
+   (`--base REV`), so that a bundle from a stranger cannot pick what runs.
 
 ### Or start from a task
 
@@ -96,8 +101,11 @@ To try this without touching a repository of your own,
 `nonnofactory demo-repo DIR` creates a small one with a failing test, a task
 and a policy.
 
-`run` gives the command a private copy of the base commit and a minimal
-environment: nothing from your shell except the variables you name. The task
+`run` gives the command a private copy of the base commit and a reduced
+environment: the variables a program needs to start (`PATH`, the home and
+temporary directories, locale, and similar) plus the variables you name;
+tokens and other credentials in your shell are not passed. It still runs as
+you: it can read what you can read, including the signing key. The task
 is also available to it as `NONNOFACTORY_TASK` and `NONNOFACTORY_TASK_FILE`.
 Whatever it leaves behind is judged exactly like a commit. An agent that
 edits a protected test to make it pass gets no evidence at all. `apply` puts
@@ -135,11 +143,16 @@ flowchart LR
   the candidate is a fix. Checks that pass on both show no regression, and
   the evidence does not claim more.
 - **Replay does not trust the bundle.** It rebuilds both trees from your own
-  copy and takes commands from your policy, never from the bundle.
-- **Logs are safe to share.** Host paths and recognisable credentials are
-  removed before anything is stored.
-- **Nothing is lost silently.** Every run is journaled; a run whose process
+  copy, takes commands from your policy, never from the bundle, re-runs the
+  base and the candidate checks, and refuses to run anything that only an
+  unpinned bundle chose.
+- **Bundles are made to be shared.** Host paths, recognisable credentials,
+  the values of passed variables and the signing key are removed from logs,
+  and no bundle is written if a changed file contains one of the latter two.
+  Redaction is best effort; see [SECURITY.md](SECURITY.md).
+- **A run does not vanish.** Every run is journaled; a run whose process
   died shows up as interrupted in `nonnofactory runs`, and leaves no bundle.
+  If the journal cannot record a final status, the run says so.
 
 ## Use it from an agent (MCP)
 
@@ -166,13 +179,14 @@ Updated only from acceptance cases that were executed. Cases are defined in
 | Offline verification, tampered or dishonest bundles rejected (AT-02, AT-03, AT-10, AT-11) | Works |
 | Out-of-scope change rejected, no evidence written (AT-08) | Works |
 | Container isolation: no network, single mount, no host environment (AT-12) | Works with Docker |
-| Run status survives restart; killed run is reported, leaves no bundle (AT-04, AT-09) | Works |
+| Run status survives restart; killed run is reported, leaves no bundle (AT-09; the reporting half of AT-04) | Works. Resuming such a run is not started |
 | MCP server | Works for the three tools above |
 | Resuming an interrupted run; leases and fencing (AT-05, AT-07) | Not started |
 | A command or coding agent as the worker; verified result applied to a branch | Works; one [recorded run with a live model](examples/live-run/README.md), re-verified in CI |
 | Credentials and host paths redacted from stored logs (AT-26) | Works for known token formats and passed variables; best effort |
 | Agent itself confined to a container | Not started; the agent runs as a host process |
 | Release binaries | Workflow written, not yet run |
+| Independent review | One [audit](docs/audit/2026-12-08-independent-audit.md) by reviewers of the same model family as the author; no human security review, no fuzzing |
 | GitHub App and Draft PRs | Not started |
 
 The test suite passes on Windows and Linux (amd64). macOS is covered by CI

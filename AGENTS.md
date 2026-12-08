@@ -26,6 +26,7 @@ go run ./cmd/nonnofactory attest --base HEAD~1 --candidate HEAD   # this repo ju
 - `docs/spec/evidence-v0.md` — the normative bundle format.
 - `docs/plan/backlog.csv`, `docs/plan/acceptance.csv` — work items and acceptance cases.
 - `docs/CAPABILITIES.md` — what exists per area. `docs/FAILURE_LOG.md` — defects found, classified.
+- `docs/audit/` — independent audits. Findings are never edited; only the status table is.
 - `examples/live-run/testdata` — recorded evidence, verified byte for byte. Never edit it.
 
 ## Rules

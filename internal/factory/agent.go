@@ -152,19 +152,30 @@ type ApplyResult struct {
 // working tree, index and HEAD are not touched. The new commit is exported
 // and its tree digest compared with the evidence, so the branch is known to
 // hold exactly the candidate that was judged.
-func Apply(ctx context.Context, bundleDir string, m *evidence.Manifest, repo, branch string) (*ApplyResult, error) {
+//
+// The path scope is the repository's own: the policy is resolved from the
+// base commit (or policyFile) exactly as for a run, and the bundle must have
+// been produced under that policy. A bundle cannot bring its own scope.
+func Apply(ctx context.Context, bundleDir string, m *evidence.Manifest, repo, branch, policyFile string) (*ApplyResult, error) {
 	if m.Verdict != evidence.VerdictVerified {
 		return nil, errors.New("only a verified candidate can be applied")
 	}
 	if m.Source.Kind != "git" {
 		return nil, fmt.Errorf("a %s source cannot be applied to a repository", m.Source.Kind)
 	}
+	pol, err := resolvePolicy(ctx, repo, m.Source.GitCommit, policyFile)
+	if err != nil {
+		return nil, err
+	}
+	if pol.Digest != m.Policy.Digest {
+		return nil, errors.New("the bundle was produced under a policy other than this repository's policy at the base commit; nothing was created")
+	}
 	if branch == "" {
 		branch = "nonnofactory/" + m.RunID
 	}
 	var changes []gitsrc.FileChange
 	for _, c := range m.Candidate.Changes {
-		if err := m.Policy.PathAllowed(c.Path); err != nil {
+		if err := pol.PathAllowed(c.Path); err != nil {
 			return nil, err
 		}
 		fc := gitsrc.FileChange{Path: c.Path, Deleted: c.Status == "deleted"}
@@ -177,7 +188,7 @@ func Apply(ctx context.Context, bundleDir string, m *evidence.Manifest, repo, br
 		}
 		changes = append(changes, fc)
 	}
-	message := fmt.Sprintf("%s\n\nNonnoFactory-Run: %s\nNonnoFactory-Candidate: %s\n", m.Task.Title, m.RunID, m.Candidate.Tree)
+	message := fmt.Sprintf("%s\n\nNonnoFactory-Run: %s\nNonnoFactory-Candidate: %s\n", redact.Printable(m.Task.Title), m.RunID, m.Candidate.Tree)
 	commit, err := gitsrc.CommitChanges(ctx, repo, m.Source.GitCommit, changes, message)
 	if err != nil {
 		return nil, err
@@ -187,10 +198,11 @@ func Apply(ctx context.Context, bundleDir string, m *evidence.Manifest, repo, br
 		return nil, err
 	}
 	defer os.RemoveAll(check)
-	if err := gitsrc.Export(ctx, repo, commit, check); err != nil {
+	exported := filepath.Join(check, "tree")
+	if err := gitsrc.Export(ctx, repo, commit, exported); err != nil {
 		return nil, err
 	}
-	tree, err := workspace.Digest(check)
+	tree, err := workspace.Digest(exported)
 	if err != nil {
 		return nil, err
 	}
@@ -206,5 +218,7 @@ func Apply(ctx context.Context, bundleDir string, m *evidence.Manifest, repo, br
 // storedLog prepares captured output for a bundle: host paths and
 // credentials are removed.
 func storedLog(out []byte, secrets []string, paths ...[2]string) []byte {
-	return redact.Secrets(redactPaths(out, paths...), secrets...)
+	// Secrets first: a path placeholder inside a secret would hide it from the
+	// literal match.
+	return redactPaths(redact.Secrets(out, secrets...), paths...)
 }

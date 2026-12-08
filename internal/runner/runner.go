@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -96,7 +97,11 @@ func Env(cacheDir string, extra map[string]string) []string {
 
 // Run executes argv in dir as a host process. An error is returned only when
 // the command could not be started; a non-zero exit or a timeout is reported
-// in Result. On timeout the whole process tree is killed.
+// in Result. On timeout the whole process tree is killed. On Unix, processes
+// the command leaves behind in its process group are killed when it exits; a
+// process that moved itself to another session escapes this, and on Windows
+// nothing is killed after a normal exit. Callers therefore never trust a
+// directory such a command could reach without digesting it again.
 func Run(ctx context.Context, dir string, argv []string, timeout time.Duration, env []string) (Result, error) {
 	if len(argv) == 0 {
 		return Result{}, errors.New("runner: empty argv")
@@ -121,6 +126,9 @@ func Run(ctx context.Context, dir string, argv []string, timeout time.Duration, 
 		return Result{}, fmt.Errorf("runner: cannot start %q: %w", argv[0], err)
 	}
 	err := cmd.Wait()
+	// Nothing the command started may outlive it and keep writing to trees
+	// that are judged later.
+	killSurvivors(cmd.Process.Pid)
 	res := Result{
 		Duration:  time.Since(start),
 		Output:    out.buf,
@@ -147,6 +155,13 @@ type Container struct {
 	Network bool              // false: no network at all
 	Env     map[string]string // from trusted policy
 }
+
+var pinnedImageRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
+
+// PinnedImage reports whether image is a plain image reference pinned by a
+// full sha256 digest. Anything else, in particular a value that the
+// container CLI would read as an option, is refused.
+func PinnedImage(image string) bool { return pinnedImageRE.MatchString(image) }
 
 // ContainerRuntime returns the container CLI to use, or an error.
 func ContainerRuntime() (string, error) {
@@ -200,12 +215,13 @@ func containerArgs(name, dir string, argv []string, c Container) []string {
 // RunContainer executes argv inside a fresh container with dir mounted at
 // /work. On timeout the container is killed.
 func RunContainer(ctx context.Context, dir string, argv []string, timeout time.Duration, c Container) (Result, error) {
+	// Before anything else, and whether or not a container runtime exists.
+	if !PinnedImage(c.Image) {
+		return Result{}, fmt.Errorf("runner: image %q is not pinned by digest", c.Image)
+	}
 	docker, err := ContainerRuntime()
 	if err != nil {
 		return Result{}, err
-	}
-	if !strings.Contains(c.Image, "@sha256:") {
-		return Result{}, fmt.Errorf("runner: image %q is not pinned by digest", c.Image)
 	}
 	if len(argv) == 0 {
 		return Result{}, errors.New("runner: empty argv")
