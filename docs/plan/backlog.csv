@@ -70,3 +70,5 @@ NF-102,F2,Audit B-13: a test named after every acceptance case marked done; MCP 
 NF-103,F1,Audit B-22: revision member and compatibility policy for the evidence format,NF-095,,todo
 NF-104,F1,Audit A-17 to A-19 and B-15 remainder: Windows PATH case and path aliases; verified diff; journal retention,NF-015,,todo
 NF-105,F1,Human security review and fuzzing of the verifier and the policy parser,NF-095,,todo
+NF-106,F2,Measured self-improvement: regression corpus and holdout; fixed decision rule; signed ledger; terminal-only approval; rollback record,NF-021,,done
+NF-107,F2,Run records that support learning: plan; context size; tokens; tool calls; human interventions per run,NF-030,,todo

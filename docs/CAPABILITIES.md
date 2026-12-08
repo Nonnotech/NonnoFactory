@@ -25,6 +25,7 @@ Today it covers implementation by an external agent, and verification.
 | Recovery | Durable run journal; killed run reported as interrupted; bundle appears atomically | Resume from the last completed step, with fencing (NF-018) |
 | Human approval | A person chooses the base and applies the result to a branch; nothing merges or deploys | Approval records (NF-054) |
 | Developer experience | One binary, no dependencies, demo without an account, deterministic demo repository, MCP server for verification | Release binaries (NF-037); quickstart and support matrix (NF-038) |
+| Self-improvement | `nonnofactory evolve`: two revisions of the tool through the same protected cases and an optional holdout; fixed decision rule; signed, hash-chained ledger that keeps rejected experiments; approval only at a terminal; rollback recorded | Analysis of run data (plans, tokens, tool calls), which no run records yet; cases about agent quality |
 | Documentation | Specification, policy guide, architecture, decision records, recorded example | — |
 
 ## Started or specified, not implemented

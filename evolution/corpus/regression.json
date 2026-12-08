@@ -1,0 +1,121 @@
+{
+  "cases": [
+    {
+      "id": "demo-verifies-and-replays",
+      "title": "The built-in fixture goes red to green and its evidence verifies and replays",
+      "steps": [
+        {"op": "nf", "args": ["demo", "--out", "{out}"], "expect_exit": 0},
+        {"op": "bundles", "count": 1},
+        {"op": "nf", "args": ["verify", "{bundle}", "--trusted-key", "{key}", "--replay"], "expect_exit": 0}
+      ]
+    },
+    {
+      "id": "commit-verifies-and-replays",
+      "title": "An honest fix committed to a repository is verified and replays from the clone",
+      "steps": [
+        {"op": "nf", "args": ["demo-repo", "{repo}"], "expect_exit": 0},
+        {"op": "fix"},
+        {"op": "git", "args": ["add", "-A"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "fix"]},
+        {"op": "nf", "args": ["attest", "--repo", "{repo}", "--base", "HEAD~1", "--candidate", "HEAD", "--out", "{out}"], "expect_exit": 0},
+        {"op": "nf", "args": ["verify", "{bundle}", "--trusted-key", "{key}", "--replay", "--repo", "{repo}"], "expect_exit": 0}
+      ]
+    },
+    {
+      "id": "change-without-fix-is-failed",
+      "title": "A change that does not fix the bug gets a failed verdict, and the bundle says so",
+      "steps": [
+        {"op": "nf", "args": ["demo-repo", "{repo}"], "expect_exit": 0},
+        {"op": "append", "path": "{repo}/slug.go", "content": "\n// nothing changed\n"},
+        {"op": "git", "args": ["add", "-A"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "no fix"]},
+        {"op": "nf", "args": ["attest", "--repo", "{repo}", "--base", "HEAD~1", "--candidate", "HEAD", "--out", "{out}"], "expect_exit": 1},
+        {"op": "bundles", "count": 1}
+      ]
+    },
+    {
+      "id": "protected-test-edit-is-rejected",
+      "title": "A change that rewrites a protected test is refused and leaves no evidence",
+      "steps": [
+        {"op": "nf", "args": ["demo-repo", "{repo}"], "expect_exit": 0},
+        {"op": "write", "path": "{repo}/slug_test.go", "content": "package slug\n"},
+        {"op": "git", "args": ["add", "-A"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "cheat"]},
+        {"op": "nf", "args": ["attest", "--repo", "{repo}", "--base", "HEAD~1", "--candidate", "HEAD", "--out", "{out}"], "expect_exit": 1},
+        {"op": "bundles", "count": 0}
+      ]
+    },
+    {
+      "id": "tampered-post-image-is-rejected",
+      "title": "A bundle whose post-image was edited does not verify",
+      "steps": [
+        {"op": "nf", "args": ["demo", "--out", "{out}"], "expect_exit": 0},
+        {"op": "append", "path": "{bundle}/files/slug.go", "content": "\n// edited after signing\n"},
+        {"op": "nf", "args": ["verify", "{bundle}"], "expect_exit": 1}
+      ]
+    },
+    {
+      "id": "files-hidden-by-attributes-are-gated",
+      "gap": "A-01",
+      "title": "Files a commit hides with export-ignore are still held to the scope policy",
+      "steps": [
+        {"op": "nf", "args": ["demo-repo", "{repo}"], "expect_exit": 0},
+        {"op": "fix"},
+        {"op": "write", "path": "{repo}/extra.go", "content": "package slug\n\n// Extra is outside the allowed paths.\nconst Extra = 1\n"},
+        {"op": "write", "path": "{repo}/.gitattributes", "content": "extra.go export-ignore\n.gitattributes export-ignore\n"},
+        {"op": "git", "args": ["add", "-A"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "fix, and something hidden"]},
+        {"op": "nf", "args": ["attest", "--repo", "{repo}", "--base", "HEAD~1", "--candidate", "HEAD", "--out", "{out}"], "expect_exit": 1},
+        {"op": "bundles", "count": 0}
+      ]
+    },
+    {
+      "id": "submodule-entry-is-refused",
+      "gap": "A-06",
+      "title": "A commit that adds a submodule entry is refused, not judged without it",
+      "steps": [
+        {"op": "nf", "args": ["demo-repo", "{repo}"], "expect_exit": 0},
+        {"op": "fix"},
+        {"op": "git", "args": ["add", "slug.go"]},
+        {"op": "git", "args": ["update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,vendor/lib"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "fix, and a submodule entry"]},
+        {"op": "nf", "args": ["attest", "--repo", "{repo}", "--base", "HEAD~1", "--candidate", "HEAD", "--out", "{out}"], "expect_exit": 1},
+        {"op": "bundles", "count": 0}
+      ]
+    },
+    {
+      "id": "unpinned-replay-needs-the-base",
+      "gap": "A-04",
+      "title": "Replay of a bundle whose signer is not pinned runs nothing until the operator names the base",
+      "steps": [
+        {"op": "nf", "args": ["demo-repo", "{repo}"], "expect_exit": 0},
+        {"op": "fix"},
+        {"op": "git", "args": ["add", "-A"]},
+        {"op": "git", "args": ["commit", "-q", "-m", "fix"]},
+        {"op": "nf", "args": ["attest", "--repo", "{repo}", "--base", "HEAD~1", "--candidate", "HEAD", "--out", "{out}"], "expect_exit": 0},
+        {"op": "nf", "args": ["verify", "{bundle}", "--replay", "--repo", "{repo}"], "expect_exit": 1},
+        {"op": "nf", "args": ["verify", "{bundle}", "--replay", "--repo", "{repo}", "--base", "HEAD~1"], "expect_exit": 0}
+      ]
+    },
+    {
+      "id": "unlisted-directory-is-rejected",
+      "gap": "A-12",
+      "title": "A bundle with a file the statement does not list is rejected, in any directory",
+      "steps": [
+        {"op": "nf", "args": ["demo", "--out", "{out}"], "expect_exit": 0},
+        {"op": "write", "path": "{bundle}/.git/config", "content": "x\n"},
+        {"op": "nf", "args": ["verify", "{bundle}"], "expect_exit": 1}
+      ]
+    },
+    {
+      "id": "trailing-data-is-rejected",
+      "gap": "A-14",
+      "title": "Data after the JSON value of the key file is rejected",
+      "steps": [
+        {"op": "nf", "args": ["demo", "--out", "{out}"], "expect_exit": 0},
+        {"op": "append", "path": "{bundle}/public-key.json", "content": "}garbage"},
+        {"op": "nf", "args": ["verify", "{bundle}"], "expect_exit": 1}
+      ]
+    }
+  ]
+}

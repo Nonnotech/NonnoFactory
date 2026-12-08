@@ -11,8 +11,15 @@ import (
 func cli(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	t.Setenv("NONNOFACTORY_HOME", t.TempDir())
+	return cliWithInput(t, "", args...)
+}
+
+// cliWithInput runs the CLI with the given standard input and leaves the
+// state directory as the caller set it.
+func cliWithInput(t *testing.T, input string, args ...string) (int, string, string) {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	code := run(context.Background(), args, strings.NewReader(""), &out, &errOut)
+	code := run(context.Background(), args, strings.NewReader(input), &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 

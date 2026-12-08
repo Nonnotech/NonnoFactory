@@ -68,6 +68,9 @@ func signingKey() (ed25519.PrivateKey, error) {
 	return evidence.LoadOrCreateKey(filepath.Join(dir, "keys", "signing.key"))
 }
 
+// SigningKey returns this machine's signing key, creating it on first use.
+func SigningKey() (ed25519.PrivateKey, error) { return signingKey() }
+
 // KeyID returns the id of this machine's signing key, creating the key on
 // first use. It is what another party pins with --trusted-key.
 func KeyID() (string, error) {

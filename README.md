@@ -186,6 +186,7 @@ Updated only from acceptance cases that were executed. Cases are defined in
 | Credentials and host paths redacted from stored logs (AT-26) | Works for known token formats and passed variables; best effort |
 | Agent itself confined to a container | Not started; the agent runs as a host process |
 | Release binaries | Workflow written, not yet run |
+| Changes to NonnoFactory measured before promotion: same cases on both revisions, signed ledger, terminal-only approval ([how](docs/EVOLUTION.md)) | Works; ten regression cases, all about evidence integrity and scope |
 | Independent review | One [audit](docs/audit/2026-12-08-independent-audit.md) by reviewers of the same model family as the author; no human security review, no fuzzing |
 | GitHub App and Draft PRs | Not started |
 

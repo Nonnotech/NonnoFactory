@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "protected_paths": ["evolution/corpus/", "evolution/policy.json", "internal/evolve/"],
+  "min_improved_cases": 1,
+  "max_slowdown": 3.0
+}
