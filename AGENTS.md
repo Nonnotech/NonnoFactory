@@ -25,6 +25,8 @@ go run ./cmd/nonnofactory attest --base HEAD~1 --candidate HEAD   # this repo ju
 - `internal/fixture/testdata` — pinned fixtures. Changing a byte changes the pin.
 - `docs/spec/evidence-v0.md` — the normative bundle format.
 - `docs/plan/backlog.csv`, `docs/plan/acceptance.csv` — work items and acceptance cases.
+- `docs/CAPABILITIES.md` — what exists per area. `docs/FAILURE_LOG.md` — defects found, classified.
+- `examples/live-run/testdata` — recorded evidence, verified byte for byte. Never edit it.
 
 ## Rules
 
@@ -43,5 +45,9 @@ go run ./cmd/nonnofactory attest --base HEAD~1 --candidate HEAD   # this repo ju
    mark the backlog row `done` only when its acceptance passes.
 8. Do not edit `LICENSE`, `.github/workflows/` or release configuration
    unless the task is about them.
-9. Commits: Conventional Commits, signed off (`git commit -s`). Do not push
+9. When you find a defect in the project itself, add it to
+   `docs/FAILURE_LOG.md` with its class and the test that now covers it.
+10. Run verification as its own step and read the result before you commit
+    or publish; never chain a commit after a test run unconditionally.
+11. Commits: Conventional Commits, signed off (`git commit -s`). Do not push
    to `main`, tag or publish releases.

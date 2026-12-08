@@ -43,12 +43,13 @@ var agentPassthrough = []string{
 // command is untrusted: whatever it leaves behind is held to the policy
 // scope and judged by checks it did not choose.
 type commandAdapter struct {
-	argv    []string
-	passEnv []string
-	timeout time.Duration
-	task    string
-	log     []byte
-	secrets []string
+	argv     []string
+	passEnv  []string
+	timeout  time.Duration
+	task     string
+	log      []byte
+	secrets  []string
+	duration time.Duration
 }
 
 func (a *commandAdapter) Info() adapter.Info {
@@ -56,7 +57,9 @@ func (a *commandAdapter) Info() adapter.Info {
 	return adapter.Info{Name: name, Kind: "command"}
 }
 
-func (a *commandAdapter) Log() ([]byte, []string) { return a.log, a.secrets }
+func (a *commandAdapter) Report() workerReport {
+	return workerReport{log: a.log, secrets: a.secrets, duration: a.duration}
+}
 
 func (a *commandAdapter) Propose(ctx context.Context, _ adapter.Task, dir string) error {
 	// The task is handed over outside the tree, so it is never part of the change.
@@ -89,7 +92,7 @@ func (a *commandAdapter) Propose(ctx context.Context, _ adapter.Task, dir string
 	env = append(env, "NONNOFACTORY_TASK="+a.task, "NONNOFACTORY_TASK_FILE="+taskFile)
 
 	res, err := runner.Run(ctx, dir, a.argv, a.timeout, env)
-	a.log = res.Output
+	a.log, a.duration = res.Output, res.Duration
 	if err != nil {
 		return err
 	}
@@ -124,7 +127,9 @@ func RunAgent(ctx context.Context, o RunOptions) (*Result, error) {
 	if timeout <= 0 {
 		timeout = 30 * time.Minute
 	}
+	// The title is the first line of the task, without Markdown heading marks.
 	title, _, _ := strings.Cut(strings.TrimSpace(o.Task), "\n")
+	title = strings.TrimSpace(strings.TrimLeft(title, "# "))
 	return run(ctx, job{
 		Common:  o.Common,
 		kind:    "run",

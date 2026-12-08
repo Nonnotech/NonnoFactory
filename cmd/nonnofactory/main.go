@@ -28,6 +28,10 @@ Usage:
   nonnofactory demo [--out DIR] [--isolation process|container]
       Run the built-in fixture: red test, change, green test, evidence.
 
+  nonnofactory demo-repo DIR
+      Create the demo fixture as a small Git repository with a failing test,
+      a task and a policy, ready for "run" with a real agent.
+
   nonnofactory attest --base REV --candidate REV [--repo DIR] [--policy FILE]
                       [--title TEXT] [--out DIR] [--isolation process|container]
       Produce evidence about a commit in your repository: run the policy
@@ -159,6 +163,16 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return fail(err)
 		}
 		return report(stdout, res, "")
+
+	case "demo-repo":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: nonnofactory demo-repo DIR")
+			return 2
+		}
+		if err := app.DemoRepo(ctx, args[0], stdout); err != nil {
+			return fail(err)
+		}
+		return 0
 
 	case "attest":
 		var r app.AttestRequest

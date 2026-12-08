@@ -1,0 +1,6 @@
+--- FAIL: TestSlugify (0.00s)
+    slug_test.go:15: Slugify("Hello,  World!") = "hello---world-", want "hello-world"
+    slug_test.go:15: Slugify("  padded  ") = "--padded--", want "padded"
+FAIL
+FAIL	example.com/slug	0.993s
+FAIL

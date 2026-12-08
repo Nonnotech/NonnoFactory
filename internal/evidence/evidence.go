@@ -115,6 +115,14 @@ type Environment struct {
 	Isolation string `json:"isolation"` // process | container
 }
 
+// Worker records what is known about the process that produced the change.
+// The duration is measured by the factory; the log is the worker's own
+// output, redacted, and is not trusted.
+type Worker struct {
+	DurationMS int64  `json:"duration_ms"`
+	Log        string `json:"log"`
+}
+
 // Manifest is the evidence predicate.
 type Manifest struct {
 	RunID           string               `json:"run_id"`
@@ -124,6 +132,7 @@ type Manifest struct {
 	Task            Task                 `json:"task"`
 	Source          Source               `json:"source"`
 	Adapter         adapter.Info         `json:"adapter"`
+	Worker          *Worker              `json:"worker,omitempty"`
 	Policy          policy.Policy        `json:"policy"`
 	Candidate       Candidate            `json:"candidate"`
 	Checks          []CheckResult        `json:"checks"`
@@ -503,6 +512,11 @@ func verifyClaims(m *Manifest) error {
 	}
 	if iso := m.Environment.Isolation; iso != IsolationProcess && iso != IsolationContainer {
 		return fmt.Errorf("unknown isolation %q", iso)
+	}
+	if m.Worker != nil {
+		if _, ok := artifacts[m.Worker.Log]; !ok {
+			return errors.New("the worker log is not in the bundle")
+		}
 	}
 	recorded := map[string]bool{}
 	for _, c := range m.Checks {

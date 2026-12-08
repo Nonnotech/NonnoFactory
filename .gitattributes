@@ -1,3 +1,6 @@
 # Evidence digests depend on exact bytes: keep LF on every platform.
 * text=auto eol=lf
 *.png binary
+
+# Recorded evidence is verified byte for byte: never convert line endings.
+examples/**/testdata/** -text

@@ -17,6 +17,10 @@ contain breaking changes. The evidence bundle format is versioned separately
 - `nonnofactory apply`: put a verified candidate on a new branch as one
   commit that is checked to match the evidence.
 - Credentials are redacted from stored logs.
+- `nonnofactory demo-repo`: the demo fixture as a deterministic Git
+  repository, for runs with a real agent.
+- Evidence records the worker's measured duration.
+- A recorded run with a live model, re-verified and replayed by the tests.
 - `nonnofactory demo`: built-in pinned fixture with a real failing test and
   a deterministic adapter that is labelled as such in evidence.
 - `nonnofactory verify`: offline verification, key pinning, required

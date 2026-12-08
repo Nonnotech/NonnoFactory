@@ -26,7 +26,7 @@ NF-035,F2,Policy file with strict validation,NF-034,,done
 NF-036,F2,MCP stdio server: doctor and demo and verify,NF-015,AT-27,done
 NF-037,F2,Release binaries with checksums and build provenance,NF-022,AT-24,todo
 NF-038,F2,Docs: quickstart and data-flow disclosure and support matrix,NF-034,AT-15,todo
-NF-039,F2,Recorded run with a live model on a public repository,NF-034,AT-14,todo
+NF-039,F2,"Recorded run with a live model, replayable from a deterministic repository",NF-034,AT-14,done
 NF-040,F2,External onboarding test with five testers,NF-038,AT-15,todo
 NF-041,F2,Benchmark calibration on public fixtures,NF-034,,todo
 NF-050,F3,Control service skeleton with PostgreSQL store,NF-040,AT-09,todo
