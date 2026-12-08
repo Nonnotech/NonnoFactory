@@ -1,0 +1,28 @@
+id,gate,priority,area,case,pass_condition
+AT-01,F1,P0,flow,Clean-checkout demo,From a clean checkout the documented command shows the base check failing and the candidate check passing on the pinned fixture
+AT-02,F1,P0,evidence,Offline verification,The bundle verifies with no network: artifact digests and signature and policy and scope and check set
+AT-03,F1,P0,evidence,Tampered bundle,Changing any artifact or the manifest or adding a file makes verification fail with a specific reason
+AT-04,F1,P0,runtime,Stopped worker,A worker killed mid-attempt leaves the run recoverable and never yields verified status from the dead attempt
+AT-05,F1,P0,runtime,Stale lease,An attempt whose lease expired cannot commit after a newer attempt took over (fencing)
+AT-06,F1,P1,runtime,Cancel,A cancelled run cannot reach verified or published
+AT-07,F1,P1,runtime,Bounded retry,Retries stop at the configured bound and state and outbox stay coherent after a crash between them
+AT-08,F1,P0,policy,Unauthorised output path,A change outside allowed paths or inside protected paths is rejected and no verified evidence is written
+AT-09,F1,P0,runtime,Restart,Restarting the process restores the status of every run
+AT-10,F1,P0,evidence,Incomplete check set,A missing or timed-out expected check blocks verified status
+AT-11,F1,P0,evidence,Stale candidate,A check result for a tree other than the candidate tree is not accepted as current evidence
+AT-12,F1,P0,isolation,Worker environment,Host secrets and privileged tokens are absent from the worker and check environment
+AT-13,F2,P0,gateway,Budget and tools,The model gateway stops a run at its budget cap and refuses tools outside policy
+AT-14,F2,P0,flow,Real model run,One approved API model completes a real task through the same task and worker and state and verification contracts
+AT-15,F2,P1,adoption,Onboarding,At least four of five external testers finish the demo without help
+AT-16,F3,P0,runtime,Duplicate delivery,The same event delivered twice produces one run and one Draft PR
+AT-17,F3,P0,runtime,Uncertain publish,After a lost provider response the publisher reads back and the publish count is exactly one
+AT-18,F3,P0,runtime,Newer or expired HEAD,A newer base HEAD or expired candidate invalidates publication authority
+AT-19,F3,P1,runtime,Concurrent attempts,Concurrent attempts on one task end with one winner and no mixed state
+AT-20,F3,P0,approval,Approval binding,An approval names repo and action and exact SHA and policy and evidence; changing any of them expires it
+AT-21,F4,P0,access,RBAC and audit,Each role can do only its actions and every privileged action is in the audit log
+AT-22,F4,P0,ops,Restore,Restore on a second host meets the measured RPO and RTO targets
+AT-23,F4,P0,ops,Rollback,Rollback to the previous application version passes smoke
+AT-24,F4,P0,release,Provenance,Release artifacts verify signature and provenance on a clean environment
+AT-25,F4,P1,ops,Load and soak,The documented load profile holds for the documented duration without stuck runs
+AT-26,F2,P0,privacy,Redaction,Known secret patterns never appear in logs or evidence
+AT-27,F2,P1,mcp,MCP parity,MCP tools return the same results as the CLI and cannot exceed CLI policy

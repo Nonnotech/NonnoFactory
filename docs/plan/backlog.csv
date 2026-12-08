@@ -1,0 +1,61 @@
+id,gate,title,depends_on,acceptance,status
+NF-001,F0,Baseline record and repository init,,,done
+NF-002,F0,Open-source scaffolding: licence and governance and contributing and CI,NF-001,,done
+NF-003,F0,Documentation pack: vision and architecture and acceptance and backlog,NF-001,,done
+NF-004,F0,Pinned slugify fixture with a real red test,NF-001,AT-01,done
+NF-005,F0,ADR process and first decisions,NF-001,,done
+NF-010,F1,CLI skeleton with doctor and version,NF-001,AT-01,done
+NF-011,F1,Workspace snapshot and canonical tree digest,NF-010,AT-11,done
+NF-012,F1,Trusted argv runner: timeout and bounded output and scrubbed env,NF-010,AT-12,done
+NF-013,F1,Adapter contract and deterministic fixture adapter,NF-011,AT-01,done
+NF-014,F1,Independent verifier on a frozen snapshot with expected check set,NF-012,AT-10;AT-11,done
+NF-015,F1,Evidence bundle v0 with Ed25519 signing and offline verify,NF-014,AT-02;AT-03,done
+NF-016,F1,Scope policy: allowed and protected paths,NF-013,AT-08,done
+NF-017,F1,SQLite run store and state machine,NF-014,AT-09,todo
+NF-018,F1,Attempt lease with fencing and recovery on restart,NF-017,AT-04;AT-05,todo
+NF-019,F1,Cancel and bounded retry,NF-018,AT-06;AT-07,todo
+NF-020,F1,Container isolation profile: pinned image and no network and single mount,NF-012,AT-12,todo
+NF-021,F1,Trusted key pinning workflow and evidence v1 freeze review,NF-015,AT-02,todo
+NF-022,F1,F1 acceptance run and independent repeat,NF-019;NF-020;NF-021,AT-01;AT-04,todo
+NF-030,F2,Model gateway: budget cap and usage records,NF-022,AT-13,todo
+NF-031,F2,Native harness for one API model,NF-030,AT-14,todo
+NF-032,F2,Tool boundary enforcement outside the model,NF-031,AT-13,todo
+NF-033,F2,Secret redaction in logs and evidence,NF-015,AT-26,todo
+NF-034,F2,Run on the user's own repository from a pinned git commit,NF-020,AT-14,todo
+NF-035,F2,Workflow YAML v0 with strict validation,NF-034,,todo
+NF-036,F2,MCP stdio server: doctor and demo and verify,NF-015,AT-27,done
+NF-037,F2,Release binaries with checksums and SBOM,NF-022,AT-24,todo
+NF-038,F2,Docs: quickstart and data-flow disclosure and support matrix,NF-034,AT-15,todo
+NF-039,F2,Recorded real-model run on a public repository,NF-034,AT-14,todo
+NF-040,F2,External onboarding test with five testers,NF-038,AT-15,todo
+NF-041,F2,Benchmark calibration on public fixtures,NF-034,,todo
+NF-050,F3,Control service skeleton with PostgreSQL store,NF-040,AT-09,todo
+NF-051,F3,Job queue and outbox and worker leases on PostgreSQL,NF-050,AT-07;AT-19,todo
+NF-052,F3,GitHub App: scoped install and webhook intake and signature check,NF-050,AT-16,todo
+NF-053,F3,Idempotent delivery handling,NF-052,AT-16,todo
+NF-054,F3,Approval bound to repo and action and SHA and policy and evidence,NF-051,AT-20,todo
+NF-055,F3,Draft PR publisher with stable operation key and read-back,NF-054,AT-17,todo
+NF-056,F3,HEAD freshness: newer or expired HEAD expires authority,NF-055,AT-18,todo
+NF-057,F3,Team access: projects and minimal roles,NF-050,AT-21,todo
+NF-058,F3,Dashboard: runs and approvals,NF-057,,todo
+NF-059,F3,Second adapter and capability matrix,NF-031,,todo
+NF-060,F3,Import of a workflow from another tool (spike),NF-035,,todo
+NF-061,F3,Pilot onboarding: three repositories on two teams,NF-055,,todo
+NF-062,F3,Beta restore drill,NF-051,AT-22,todo
+NF-070,F4,RBAC hardening and audit log,NF-057,AT-21,todo
+NF-071,F4,Upgrade path with tested migrations,NF-061,AT-23,todo
+NF-072,F4,Network separation and egress policy for workers,NF-020,AT-12,todo
+NF-073,F4,Packaging: reference topology,NF-071,,todo
+NF-074,F4,Observability: metrics and logs and dashboard,NF-073,,todo
+NF-075,F4,Backup and restore on a second host with measured RPO and RTO,NF-073,AT-22,todo
+NF-076,F4,Application rollback rehearsal,NF-071,AT-23,todo
+NF-077,F4,Signed artifacts and build provenance,NF-037,AT-24,todo
+NF-078,F4,Load and soak,NF-074,AT-25,todo
+NF-079,F4,Security review and threat model update,NF-072,,todo
+NF-080,F4,Operations handoff to a second operator,NF-075;NF-076,AT-22;AT-23,todo
+NF-081,F4,Staging acceptance and go/no-go,NF-078;NF-079;NF-080,,todo
+NF-090,F5,More CI and Git providers,NF-081,,todo
+NF-091,F5,Parallel dependent work packages,NF-081,,todo
+NF-092,F5,Scoped repository context index,NF-081,,todo
+NF-093,F5,Recipe sharing between teams,NF-081,,todo
+NF-094,F5,Additional agent adapters,NF-081,,todo
