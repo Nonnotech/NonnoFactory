@@ -282,6 +282,24 @@ func finish(r *Record) {
 
 func (c *Config) usageFile(dir string) string { return filepath.Join(dir, "usage.json") }
 
+// resolveArgv makes every argument that names an existing file relative to
+// the benchmark's own directory absolute, because the agent runs elsewhere.
+// The manifest keeps the command as given.
+func resolveArgv(argv []string) []string {
+	out := append([]string(nil), argv...)
+	for i, a := range out {
+		if filepath.IsAbs(a) {
+			continue
+		}
+		if fi, err := os.Stat(a); err == nil && fi.Mode().IsRegular() {
+			if abs, err := filepath.Abs(a); err == nil {
+				out[i] = abs
+			}
+		}
+	}
+	return out
+}
+
 func readUsage(path string) *Usage {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -336,7 +354,7 @@ func (c *Config) runBare(ctx context.Context, ev *Evaluator, dir, artifacts stri
 	env = append(env, "NONNOFACTORY_TASK="+s.task.Prompt, "NONNOFACTORY_TASK_FILE="+taskFile)
 
 	start := time.Now()
-	res, err := runner.Run(ctx, ws, s.agent.Argv, c.AgentTimeout, env)
+	res, err := runner.Run(ctx, ws, resolveArgv(s.agent.Argv), c.AgentTimeout, env)
 	r.AgentMS = time.Since(start).Milliseconds()
 	if err != nil {
 		return err
@@ -464,7 +482,7 @@ func (c *Config) runFactory(ctx context.Context, ev *Evaluator, dir, artifacts s
 	out := filepath.Join(dir, "evidence")
 	argv := []string{c.Factory, "run", "--repo", repo, "--task-file", taskFile,
 		"--agent-timeout", c.AgentTimeout.String(), "--out", out, "--pass-env", strings.Join(pass, ","), "--"}
-	argv = append(argv, s.agent.Argv...)
+	argv = append(argv, resolveArgv(s.agent.Argv)...)
 	env := append(os.Environ(), "NONNOFACTORY_HOME="+filepath.Join(c.Work, "factory-home"))
 	for k, v := range extra {
 		env = append(env, k+"="+v)

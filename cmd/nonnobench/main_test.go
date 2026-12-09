@@ -112,3 +112,43 @@ func TestTaskFilter(t *testing.T) {
 		t.Fatal("unknown task accepted")
 	}
 }
+
+// An agent command that names a script by a relative path must work, although
+// the agent runs in another directory. The smoke test before the first live
+// execution failed this way.
+func TestRelativeAgentScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test")
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "tasks", "tiny"), map[string]string{
+		"task.json": `{"id": "tiny", "suite": "bug-fixing", "prompt_file": "ISSUE.md", "protected": ["ISSUE.md"],
+  "eval": [{"id": "target", "kind": "target", "argv": ["go", "test", "-count=1", "-run", "^TestHidden", "./..."]},
+           {"id": "regression", "kind": "regression", "argv": ["go", "test", "-count=1", "-run", "^TestRegression", "./..."]}]}`,
+		"repo/go.mod":           "module example.com/a\n\ngo 1.22\n",
+		"repo/ISSUE.md":         "# Make F return 2\n",
+		"repo/a.go":             "package a\n\nfunc F() int { return 1 }\n",
+		"hidden/hidden_test.go": "package a\n\nimport \"testing\"\n\nfunc TestHiddenF(t *testing.T) {\n\tif F() != 2 {\n\t\tt.Fatal(F())\n\t}\n}\n\nfunc TestRegressionBuilds(t *testing.T) {}\n",
+		"solution/a.go":         "package a\n\nfunc F() int { return 2 }\n",
+	})
+	write(t, root, map[string]string{"agents/fix.sh": "printf 'package a\\n\\nfunc F() int { return 2 }\\n' > a.go\n"})
+	wd, _ := os.Getwd()
+	defer os.Chdir(wd)
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"run", "--factory", "agents/fix.sh", "--tasks", "tasks", "--harness", "bare",
+		"--reps", "1", "--max-usd", "1", "--per-run-usd", "0.1", "--out", "results", "--agent", "fix=bash agents/fix.sh"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "verified-completion") {
+		t.Fatalf("exit %d\n%s\n%s", code, stdout.String(), stderr.String())
+	}
+	manifests, _ := filepath.Glob(filepath.Join("results", "*", "manifest.json"))
+	if len(manifests) != 1 {
+		t.Fatal(manifests)
+	}
+	m, _ := os.ReadFile(manifests[0])
+	if !strings.Contains(string(m), `"agents/fix.sh"`) {
+		t.Fatalf("manifest must keep the command as given:\n%s", m)
+	}
+}
