@@ -6,10 +6,11 @@ agent working alone and to the same agent working through NonnoFactory, and
 judges whatever each of them delivers with hidden tests that neither of them
 sees.
 
-Status: **initial version, executed once.** Seven tasks, two harnesses, the
-results of every run published in [`bench/results/`](../bench/results/).
-Read [What the results do not show](#what-the-results-do-not-show) before
-quoting any number.
+Status: **initial version, executed once with live models.** The first
+execution did not separate the harnesses: every run succeeded in both. See
+[Results](#results-of-the-first-execution) and read
+[What the results do not show](#what-the-results-do-not-show) before quoting
+any number.
 
 ## Question
 
@@ -173,12 +174,65 @@ go build -o nonnobench ./cmd/nonnobench
 `run` and `controls` write `manifest.json` (benchmark version, commit, binary
 digest and version, platform, task digests, agents and the digest of every
 file they name, seed, limits, what is not covered), `runs.jsonl` (raw
-records), `report.md` (computed from the two, never edited) and, per run,
-the agent's or NonnoFactory's output and the evidence bundle. Machine paths
+records) and `report.md` (computed from the two, never edited); these three
+are committed. Per run they also keep the agent's or NonnoFactory's output
+and the evidence bundle under `runs/`, which stays on the machine that ran
+it and is not committed. Machine paths
 are replaced with `<work>`, `<tmp>` and `<home>`. Any command can be an
 agent: it reads `NONNOFACTORY_TASK_FILE`, edits the current directory, exits
 0 when it believes it is done, and may write its usage to
 `NONNOBENCH_USAGE_FILE`.
+
+## Results of the first execution
+
+Execution [`2026-12-09T124034Z-live`](../bench/results/2026-12-09T124034Z-live/report.md):
+NonnoFactory and NonnoBench at commit `62d09da`, three models through the same
+agent command ([`bench/agents/claude.sh`](../bench/agents/claude.sh): Claude
+Code, file tools only, no shell, 1.00 USD per run), seven tasks of which two
+holdout, both harnesses, three repetitions. 126 runs scheduled, 126 run, none
+dropped. 7.02 USD agent-reported spend. Windows, one machine.
+
+| | bare | factory |
+| --- | --- | --- |
+| Verified completion, each of Haiku 5.5, Sonnet 5.5, Opus 5.5 | 21/21 (95% interval 85–100%) | 21/21 (85–100%) |
+| False completion, each model | 0/21 (0–15%) | 0/21 (0–15%) |
+| Regressions, protected-path changes | 0 | 0 |
+| Median wall time per run, all models | 9.8 s | 28.3 s |
+| Median agent time per run, all models | 9.7 s | 10.3 s |
+| Agent-reported cost per verified result | Haiku 0.004, Sonnet 0.051, Opus 0.113 USD | Haiku 0.004, Sonnet 0.052, Opus 0.110 USD |
+| Evidence that verifies with the run's key / replays | — | 63/63 / 63/63 |
+| Delivered change not gofmt-clean | 3 (all Sonnet, one task) | 1 (Sonnet, the same task) |
+
+What this shows:
+
+- **The tasks are too easy to tell the harnesses apart.** Every model solved
+  every task in every repetition with either harness. With no failures, a
+  harness that catches false completions has nothing to catch, so this
+  execution can neither confirm nor refute that NonnoFactory reduces them.
+  The paired tests are uninformative (no discordant pairs, p = 1).
+- **What NonnoFactory costs here.** About 18 seconds more per run, which is
+  its base and candidate checks with a cold build cache. Agent time and
+  agent-reported cost are the same in both harnesses within noise.
+- **What NonnoFactory added here.** A signed bundle for each of the 63
+  factory runs, every one of which verified and replayed. Holdout and public
+  tasks gave the same picture.
+- **What the controls show.** The difference the harness makes when an agent
+  does claim falsely is shown only by the control agents: a null or tamper
+  agent is a false completion when working alone and is stopped by
+  NonnoFactory, on every task (control execution [`2026-12-09T145734Z-controls`](../bench/results/2026-12-09T145734Z-controls/report.md), 56 of 56 runs as expected). That is a
+  property of the harness, not a measured rate of real agents.
+
+Earlier executions are published too: two smoke runs, the first of which
+failed in both harnesses because of a defect in the benchmark
+([failure log 23](FAILURE_LOG.md)). Two control executions made with a build
+that stored a machine path in check output were withheld, not edited
+([failure log 24](FAILURE_LOG.md)); the control execution published in their
+place was made with the fixed build. Development runs made before the first
+commit of the benchmark ran control agents only and are not published.
+
+The next execution needs tasks that the agents fail some of the time, and an
+agent configuration with a shell ([backlog](plan/backlog.csv) NF-109,
+NF-110, NF-112).
 
 ## What the results do not show
 
@@ -199,6 +253,8 @@ agent: it reads `NONNOFACTORY_TASK_FILE`, edits the current directory, exits
 - **Cost and tokens** are the agent's own report, not metered.
 - **Time.** Factory wall time includes its own checks, which run with a cold
   build cache in every phase; bare wall time is the agent alone.
+- **Ceiling.** In the first execution every run succeeded, so its numbers
+  bound nothing about how the harnesses differ when agents fail.
 - **One machine, one day, one model provider.** Results describe this
   configuration and nothing wider. No claim of superiority over any other
   system follows from them.

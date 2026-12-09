@@ -187,6 +187,7 @@ Updated only from acceptance cases that were executed. Cases are defined in
 | Agent itself confined to a container | Not started; the agent runs as a host process |
 | Release binaries | Workflow written, not yet run |
 | Changes to NonnoFactory measured before promotion: same cases on both revisions, signed ledger, terminal-only approval ([how](docs/EVOLUTION.md)) | Works; ten regression cases, all about evidence integrity and scope |
+| [NonnoBench](docs/BENCHMARK.md): the same agent alone and through NonnoFactory, hidden tests, control agents (AT-28) | Works. First execution: 126 runs, three models, 100% verified completion and no false completion in both harnesses; the tasks were too easy to separate them |
 | Independent review | One [audit](docs/audit/2026-12-08-independent-audit.md) by reviewers of the same model family as the author; no human security review, no fuzzing |
 | GitHub App and Draft PRs | Not started |
 
