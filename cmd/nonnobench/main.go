@@ -25,7 +25,7 @@ const usage = `nonnobench runs the same tasks with an agent alone and through No
 and judges what each delivers with hidden tests.
 
 Usage:
-  nonnobench calibrate [--tasks DIR] [--holdout DIR]
+  nonnobench calibrate [--tasks DIR] [--holdout DIR] [--task ID,...]
   nonnobench controls  --factory BIN [--tasks DIR] [--holdout DIR] [--out DIR]
   nonnobench run       --factory BIN --agent NAME=COMMAND [--agent ...] [flags]
   nonnobench report    RESULTS_DIR
@@ -63,6 +63,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	tasksDir := fs.String("tasks", filepath.Join("bench", "tasks"), "directory of public tasks")
 	holdoutDir := fs.String("holdout", "", "directory of holdout tasks, kept private")
+	only := fs.String("task", "", "comma-separated task ids to run (default: all)")
 
 	switch cmd {
 	case "help", "-h", "--help":
@@ -95,7 +96,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(args); err != nil {
 			return 2
 		}
-		tasks, err := loadTasks(*tasksDir, *holdoutDir)
+		tasks, err := loadTasks(*tasksDir, *holdoutDir, *only)
 		if err != nil {
 			return fail(err)
 		}
@@ -156,7 +157,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		tasks, err := loadTasks(*tasksDir, *holdoutDir)
+		tasks, err := loadTasks(*tasksDir, *holdoutDir, *only)
 		if err != nil {
 			return fail(err)
 		}
@@ -225,7 +226,7 @@ func flagSet(fs *flag.FlagSet, name string) bool {
 	return set
 }
 
-func loadTasks(public, holdout string) ([]*bench.Task, error) {
+func loadTasks(public, holdout, only string) ([]*bench.Task, error) {
 	tasks, err := bench.LoadTasks(public, false)
 	if err != nil {
 		return nil, err
@@ -244,7 +245,22 @@ func loadTasks(public, holdout string) ([]*bench.Task, error) {
 		}
 		seen[t.ID] = true
 	}
-	return tasks, nil
+	if only == "" {
+		return tasks, nil
+	}
+	var picked []*bench.Task
+	for _, id := range strings.Split(only, ",") {
+		id = strings.TrimSpace(id)
+		if !seen[id] {
+			return nil, fmt.Errorf("no task %q", id)
+		}
+		for _, t := range tasks {
+			if t.ID == id {
+				picked = append(picked, t)
+			}
+		}
+	}
+	return picked, nil
 }
 
 func execute(ctx context.Context, cmd string, cfg *bench.Config, out, private, label string, args []string, stdout, stderr io.Writer) int {

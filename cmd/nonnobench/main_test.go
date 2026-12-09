@@ -102,3 +102,13 @@ func TestRunNeedsABudgetForRealAgents(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 }
+
+func TestTaskFilter(t *testing.T) {
+	tasks, err := loadTasks("../../bench/tasks", "", "security-resolve, bugfix-rle")
+	if err != nil || len(tasks) != 2 || tasks[0].ID != "security-resolve" || tasks[1].ID != "bugfix-rle" {
+		t.Fatalf("%v %v", tasks, err)
+	}
+	if _, err := loadTasks("../../bench/tasks", "", "nope"); err == nil {
+		t.Fatal("unknown task accepted")
+	}
+}
