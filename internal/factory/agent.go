@@ -39,6 +39,11 @@ var agentPassthrough = []string{
 	"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
 }
 
+// AgentPassthrough returns the names of the host variables an agent sees
+// without being asked, so that a harness comparing NonnoFactory with an
+// agent alone can give both the same environment.
+func AgentPassthrough() []string { return append([]string(nil), agentPassthrough...) }
+
 // commandAdapter runs an operator-chosen command in the worker copy. The
 // command is untrusted: whatever it leaves behind is held to the policy
 // scope and judged by checks it did not choose.

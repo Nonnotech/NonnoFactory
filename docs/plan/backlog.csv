@@ -28,7 +28,7 @@ NF-037,F2,Release binaries with checksums and build provenance,NF-022,AT-24,todo
 NF-038,F2,Docs: quickstart and data-flow disclosure and support matrix,NF-034,AT-15,todo
 NF-039,F2,"Recorded run with a live model, replayable from a deterministic repository",NF-034,AT-14,done
 NF-040,F2,External onboarding test with five testers,NF-038,AT-15,todo
-NF-041,F2,Benchmark calibration on public fixtures,NF-034,,todo
+NF-041,F2,Benchmark calibration on public fixtures,NF-034,AT-28,done
 NF-050,F3,Control service skeleton with PostgreSQL store,NF-040,AT-09,todo
 NF-051,F3,Job queue and outbox and worker leases on PostgreSQL,NF-050,AT-07;AT-19,todo
 NF-052,F3,GitHub App: scoped install and webhook intake and signature check,NF-050,AT-16,todo
@@ -72,3 +72,8 @@ NF-104,F1,Audit A-17 to A-19 and B-15 remainder: Windows PATH case and path alia
 NF-105,F1,Human security review and fuzzing of the verifier and the policy parser,NF-095,,todo
 NF-106,F2,Measured self-improvement: regression corpus and holdout; fixed decision rule; signed ledger; terminal-only approval; rollback record,NF-021,,done
 NF-107,F2,Run records that support learning: plan; context size; tokens; tool calls; human interventions per run,NF-030,,todo
+NF-108,F2,NonnoBench: tasks with hidden tests; bare and factory harnesses; controls; raw records; first execution with a live model,NF-041,AT-28,done
+NF-109,F2,NonnoBench: agent configuration with a shell that can run the tests; same tasks,NF-108,,todo
+NF-110,F2,NonnoBench: tasks for the suites not yet covered (greenfield; migrations; frontend; dependency upgrades; large repository; long-running),NF-108,,todo
+NF-111,F2,NonnoBench: recovery-after-interruption suite,NF-018,,todo
+NF-112,F2,NonnoBench: harder tasks that the measured agents fail some of the time (the first execution reached 100% in every arm),NF-108,,todo

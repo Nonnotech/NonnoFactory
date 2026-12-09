@@ -10,3 +10,7 @@ coverage.*
 .DS_Store
 # Private working notes. Never commit.
 /.internal/
+
+# NonnoBench: per-run logs and evidence bundles stay local; manifest.json,
+# runs.jsonl and report.md of every execution are committed.
+/bench/results/*/runs/

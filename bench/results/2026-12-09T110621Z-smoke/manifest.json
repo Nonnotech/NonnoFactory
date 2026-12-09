@@ -1,0 +1,141 @@
+{
+  "benchmark": "nonnobench/0.1.0",
+  "run_id": "2026-12-09T110621Z-smoke",
+  "started_at": "2026-12-09T11:06:21Z",
+  "finished_at": "2026-12-09T11:07:09Z",
+  "bench_commit": "16d8dac274993e4f53f71f5a35bc4e58fcc6afed",
+  "bench_dirty": false,
+  "factory": {
+    "sha256": "sha256:e7c796af6d59d16dbf437615e3d9b091abb95774404cda674b2489134d1a7707",
+    "version": "nonnofactory 0.0.0-20261209110412-16d8dac27499\nevidence predicate https://github.com/Nonnotech/NonnoFactory/blob/main/docs/spec/evidence-v0.md"
+  },
+  "platform": {
+    "os": "windows",
+    "arch": "amd64",
+    "cpus": 24,
+    "go_toolchain": "go version go1.24.2 windows/amd64"
+  },
+  "tasks": [
+    {
+      "id": "bugfix-rle",
+      "suite": "bug-fixing",
+      "digest": "sha256:7123b5e8d3e97a536967f75667a50902b2c93293fed1eb7d7c7f4b3b731595eb"
+    }
+  ],
+  "agents": [
+    {
+      "name": "haiku",
+      "argv": [
+        "bash",
+        "bench/agents/claude.sh",
+        "claude-haiku-5-5",
+        "0.60"
+      ]
+    }
+  ],
+  "agent_files": {
+    "bench/agents/claude.sh": "sha256:95c15afb1bc4b66611a1ab37c42e0c3524c7311dbe866d0e363c597df8acd7d0"
+  },
+  "harnesses": [
+    "bare",
+    "factory"
+  ],
+  "reps": 1,
+  "seed": 1796814381494835800,
+  "agent_timeout": "10m0s",
+  "max_usd": 2,
+  "per_run_usd": 0.6,
+  "replay": true,
+  "command": [
+    "nonnobench",
+    "run",
+    "--factory",
+    "\u003cnonnofactory.exe\u003e",
+    "--task",
+    "bugfix-rle",
+    "--reps",
+    "1",
+    "--label",
+    "smoke",
+    "--agent",
+    "haiku=bash bench/agents/claude.sh claude-haiku-5-5 0.60",
+    "--max-usd",
+    "2",
+    "--per-run-usd",
+    "0.60"
+  ],
+  "calibrated": [
+    "bugfix-rle"
+  ],
+  "scheduled": 2,
+  "executed": 2,
+  "spent_usd": 0,
+  "not_covered": [
+    {
+      "suite": "greenfield",
+      "reason": "no task yet"
+    },
+    {
+      "suite": "legacy-modernization",
+      "reason": "no task yet"
+    },
+    {
+      "suite": "database-migrations",
+      "reason": "no task yet; needs a database in the isolated environment"
+    },
+    {
+      "suite": "frontend",
+      "reason": "no task yet; needs a browser or DOM test runner"
+    },
+    {
+      "suite": "integration-testing",
+      "reason": "no task yet"
+    },
+    {
+      "suite": "dependency-upgrades",
+      "reason": "no task yet; the tasks run with GOPROXY=off and no network"
+    },
+    {
+      "suite": "long-running",
+      "reason": "no task yet; every task fits in minutes"
+    },
+    {
+      "suite": "recovery-after-interruption",
+      "reason": "NonnoFactory cannot resume an interrupted run (it is recorded as interrupted)"
+    },
+    {
+      "suite": "multi-agent-coordination",
+      "reason": "NonnoFactory runs one agent per run"
+    },
+    {
+      "suite": "large-repository-navigation",
+      "reason": "every task repository has fewer than ten files"
+    },
+    {
+      "suite": "deployment-validation",
+      "reason": "no task yet; needs an isolated deployment target"
+    }
+  ],
+  "not_measured": [
+    {
+      "suite": "recovery-success-rate",
+      "reason": "no recovery scenario is run: see recovery-after-interruption"
+    },
+    {
+      "suite": "unnecessary-tool-calls",
+      "reason": "the agent reports turns, not individual tool calls; turns are reported instead"
+    },
+    {
+      "suite": "human-intervention-count",
+      "reason": "structurally zero: no run has a human step; recorded per run, not observed"
+    }
+  ],
+  "harness_differences": [
+    "factory runs the agent in a copy exported from a Git commit; bare runs it in a plain copy of the same files. Both contain the same bytes and no .git directory.",
+    "factory delivers a change only when its own policy checks pass on a frozen copy; bare delivers whatever the agent leaves when it exits 0.",
+    "factory refuses a change to a protected path before any check; bare has no such gate.",
+    "factory wall time includes its base and candidate checks; bare wall time is the agent alone. The hidden evaluation is excluded from both.",
+    "the benchmark replays every verified factory bundle; replay time is not counted in wall time."
+  ],
+  "results_format": "runs.jsonl: one bench.Record per line, in execution order; see docs/BENCHMARK.md"
+}

@@ -26,3 +26,4 @@ AT-24,F4,P0,release,Provenance,Release artifacts verify signature and provenance
 AT-25,F4,P1,ops,Load and soak,The documented load profile holds for the documented duration without stuck runs
 AT-26,F2,P0,privacy,Redaction,Known secret patterns never appear in logs or evidence
 AT-27,F2,P1,mcp,MCP parity,MCP tools return the same results as the CLI and cannot exceed CLI policy
+AT-28,F2,P0,benchmark,Benchmark controls,Every task calibrates and the oracle; null; tamper and giveup control agents get their expected outcome in both harnesses

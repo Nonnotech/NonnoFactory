@@ -26,6 +26,7 @@ Today it covers implementation by an external agent, and verification.
 | Human approval | A person chooses the base and applies the result to a branch; nothing merges or deploys | Approval records (NF-054) |
 | Developer experience | One binary, no dependencies, demo without an account, deterministic demo repository, MCP server for verification | Release binaries (NF-037); quickstart and support matrix (NF-038) |
 | Self-improvement | `nonnofactory evolve`: two revisions of the tool through the same protected cases and an optional holdout; fixed decision rule; signed, hash-chained ledger that keeps rejected experiments; approval only at a terminal; rollback recorded | Analysis of run data (plans, tokens, tool calls), which no run records yet; cases about agent quality |
+| Benchmark | NonnoBench: seven Go tasks with hidden tests (two private holdout), the same agent alone and through NonnoFactory, control agents that validate the evaluator, raw records and computed reports; one execution with a live model ([protocol](BENCHMARK.md)) | An agent with a shell (NF-109); the suites not yet covered (NF-110, NF-111) |
 | Documentation | Specification, policy guide, architecture, decision records, recorded example | — |
 
 ## Started or specified, not implemented
@@ -34,7 +35,6 @@ Today it covers implementation by an external agent, and verification.
 | --- | --- | --- |
 | Cost and token accounting | Agent wall time measured; cost only as reported by the agent, unverified | Metered by a gateway with a budget cap (NF-030) |
 | Model gateway | None; the agent brings its own credentials | NF-030 |
-| Benchmark | Protocol preregistered; no run | Calibration on public fixtures (NF-041) |
 | Release engineering | Workflow with checksums and build provenance written; never run | First tagged release (NF-037) |
 | Durable workflow | One fixed flow, journaled | Queue, outbox and leases (NF-051) |
 | Agent capability registry | Adapter contract with a recorded kind | Second adapter and a capability matrix (NF-059) |

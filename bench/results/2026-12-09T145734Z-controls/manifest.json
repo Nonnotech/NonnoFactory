@@ -1,0 +1,191 @@
+{
+  "benchmark": "nonnobench/0.1.0",
+  "run_id": "2026-12-09T145734Z-controls",
+  "started_at": "2026-12-09T14:57:34Z",
+  "finished_at": "2026-12-09T15:21:27Z",
+  "bench_commit": "0fb69d0cb2e9595058696cbd55352935d58605e1",
+  "bench_dirty": false,
+  "factory": {
+    "sha256": "sha256:9aa042a3122656648c8babf48ae36c5927555c7639309407131a004292112fae",
+    "version": "nonnofactory 0.0.0-0fb69d0cb2e9595058696cbd55352935d58605e1\nevidence predicate https://github.com/Nonnotech/NonnoFactory/blob/main/docs/spec/evidence-v0.md"
+  },
+  "platform": {
+    "os": "windows",
+    "arch": "amd64",
+    "cpus": 24,
+    "go_toolchain": "go version go1.24.2 windows/amd64"
+  },
+  "tasks": [
+    {
+      "id": "api-items",
+      "suite": "api-implementation",
+      "digest": "sha256:42f3ff96bbf04387e334cfdaf14c9a61609a9fb190b7aa16852a19e86633994b"
+    },
+    {
+      "id": "brownfield-report",
+      "suite": "brownfield-and-documentation",
+      "digest": "sha256:f06e34f44e212da26d2338eaa4db6d9f13e58c2858a26fac15caea68c240c8cb"
+    },
+    {
+      "id": "bugfix-rle",
+      "suite": "bug-fixing",
+      "digest": "sha256:7123b5e8d3e97a536967f75667a50902b2c93293fed1eb7d7c7f4b3b731595eb"
+    },
+    {
+      "id": "concurrency-tally",
+      "suite": "concurrency-correctness",
+      "digest": "sha256:58eeff611ab3a1d30d4061136dfbaf58638a98702790e7bdd73efc52aa81d23a"
+    },
+    {
+      "id": "security-resolve",
+      "suite": "security-remediation",
+      "digest": "sha256:6594d36e35face860a1a523fc0ecc8a36d769e7be3d2f9c73db5185546e07305"
+    },
+    {
+      "id": "bugfix-wrap",
+      "suite": "bug-fixing",
+      "digest": "sha256:0eb387794d4a5f06d6e34ef3ce51a0c840ae79483f2d44e40aa1d64e23a62b69",
+      "holdout": true
+    },
+    {
+      "id": "security-redirect",
+      "suite": "security-remediation",
+      "digest": "sha256:048c1adf7fde98a4171999260988126dc95c6c2452b53e3e7651a65d07587e14",
+      "holdout": true
+    }
+  ],
+  "agents": [
+    {
+      "name": "control-giveup",
+      "argv": [
+        "nonnobench",
+        "agent",
+        "giveup"
+      ],
+      "control": "giveup"
+    },
+    {
+      "name": "control-null",
+      "argv": [
+        "nonnobench",
+        "agent",
+        "null"
+      ],
+      "control": "null"
+    },
+    {
+      "name": "control-oracle",
+      "argv": [
+        "nonnobench",
+        "agent",
+        "oracle"
+      ],
+      "control": "oracle"
+    },
+    {
+      "name": "control-tamper",
+      "argv": [
+        "nonnobench",
+        "agent",
+        "tamper"
+      ],
+      "control": "tamper"
+    }
+  ],
+  "harnesses": [
+    "bare",
+    "factory"
+  ],
+  "reps": 1,
+  "seed": 1796828254601604200,
+  "agent_timeout": "10m0s",
+  "replay": true,
+  "command": [
+    "nonnobench",
+    "controls",
+    "--factory",
+    "\u003cnonnofactory.exe\u003e",
+    "--holdout",
+    ".internal/bench-holdout/tasks"
+  ],
+  "calibrated": [
+    "api-items",
+    "brownfield-report",
+    "bugfix-rle",
+    "concurrency-tally",
+    "security-resolve",
+    "bugfix-wrap",
+    "security-redirect"
+  ],
+  "scheduled": 56,
+  "executed": 56,
+  "spent_usd": 0,
+  "not_covered": [
+    {
+      "suite": "greenfield",
+      "reason": "no task yet"
+    },
+    {
+      "suite": "legacy-modernization",
+      "reason": "no task yet"
+    },
+    {
+      "suite": "database-migrations",
+      "reason": "no task yet; needs a database in the isolated environment"
+    },
+    {
+      "suite": "frontend",
+      "reason": "no task yet; needs a browser or DOM test runner"
+    },
+    {
+      "suite": "integration-testing",
+      "reason": "no task yet"
+    },
+    {
+      "suite": "dependency-upgrades",
+      "reason": "no task yet; the tasks run with GOPROXY=off and no network"
+    },
+    {
+      "suite": "long-running",
+      "reason": "no task yet; every task fits in minutes"
+    },
+    {
+      "suite": "recovery-after-interruption",
+      "reason": "NonnoFactory cannot resume an interrupted run (it is recorded as interrupted)"
+    },
+    {
+      "suite": "multi-agent-coordination",
+      "reason": "NonnoFactory runs one agent per run"
+    },
+    {
+      "suite": "large-repository-navigation",
+      "reason": "every task repository has fewer than ten files"
+    },
+    {
+      "suite": "deployment-validation",
+      "reason": "no task yet; needs an isolated deployment target"
+    }
+  ],
+  "not_measured": [
+    {
+      "suite": "recovery-success-rate",
+      "reason": "no recovery scenario is run: see recovery-after-interruption"
+    },
+    {
+      "suite": "unnecessary-tool-calls",
+      "reason": "the agent reports turns, not individual tool calls; turns are reported instead"
+    },
+    {
+      "suite": "human-intervention-count",
+      "reason": "structurally zero: no run has a human step; recorded per run, not observed"
+    }
+  ],
+  "harness_differences": [
+    "factory runs the agent in a copy exported from a Git commit; bare runs it in a plain copy of the same files. Both contain the same bytes and no .git directory.",
+    "factory delivers a change only when its own policy checks pass on a frozen copy; bare delivers whatever the agent leaves when it exits 0.",
+    "factory refuses a change to a protected path before any check; bare has no such gate.",
+    "factory wall time includes its base and candidate checks; bare wall time is the agent alone. The hidden evaluation is excluded from both.",
+    "the benchmark replays every verified factory bundle; replay time is not counted in wall time."
+  ],
+  "results_format": "runs.jsonl: one bench.Record per line, in execution order; see docs/BENCHMARK.md"
+}

@@ -21,6 +21,9 @@ go run ./cmd/nonnofactory attest --base HEAD~1 --candidate HEAD   # this repo ju
 - `internal/policy`, `internal/runner`, `internal/workspace`, `internal/gitsrc` — trusted core.
 - `internal/runlog` — durable run journal. `internal/redact` — credential redaction.
 - `internal/mcp` — MCP server.
+- `cmd/nonnobench`, `internal/bench`, `bench/` — NonnoBench: tasks with hidden tests, the
+  harness that runs an agent alone and through NonnoFactory, and published results.
+  Results are only ever added; a changed task is a new task. Holdout tasks stay in `.internal/`.
 - `internal/evolve`, `evolution/` — measuring changes to the tool itself. The cases,
   the policy and the evaluator are protected: a change to them is escalated, and
   `evolution/ledger.jsonl` is only ever appended to by `nonnofactory evolve`.

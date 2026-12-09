@@ -4,3 +4,4 @@
 
 # Recorded evidence is verified byte for byte: never convert line endings.
 examples/**/testdata/** -text
+bench/results/** -text

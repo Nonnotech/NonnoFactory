@@ -44,6 +44,11 @@ Fixes for the findings of the
 
 ### Added
 
+- NonnoBench (`nonnobench`, [docs/BENCHMARK.md](docs/BENCHMARK.md)): the same
+  agent, model and limits alone and through NonnoFactory, judged by hidden
+  tests; control agents that validate the evaluator; raw records, manifests
+  and computed reports under `bench/results/`.
+
 - `nonnofactory evolve`: measure whether a change to the tool itself is an
   improvement. Both revisions run through the same cases, read from a
   revision the candidate cannot change; the outcome goes to a signed,

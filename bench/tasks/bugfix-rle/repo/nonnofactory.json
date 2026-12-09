@@ -1,0 +1,8 @@
+{
+  "allowed_paths": ["**"],
+  "protected_paths": ["rle_test.go", "go.mod", "nonnofactory.json", "ISSUE.md"],
+  "checks": [
+    {"id": "vet", "argv": ["go", "vet", "./..."], "timeout_seconds": 300},
+    {"id": "test", "argv": ["go", "test", "-count=1", "./..."], "timeout_seconds": 300}
+  ]
+}
