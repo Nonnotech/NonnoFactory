@@ -1,0 +1,12 @@
+{
+  "id": "api-items",
+  "suite": "api-implementation",
+  "prompt_file": "ISSUE.md",
+  "protected": ["items_test.go", "go.mod", "nonnofactory.json", "ISSUE.md"],
+  "eval": [
+    {"id": "vet", "kind": "gate", "argv": ["go", "vet", "./..."]},
+    {"id": "all-tests", "kind": "gate", "argv": ["go", "test", "-count=1", "./..."]},
+    {"id": "target", "kind": "target", "argv": ["go", "test", "-count=1", "-run", "^TestHidden", "./..."]},
+    {"id": "regression", "kind": "regression", "argv": ["go", "test", "-count=1", "-run", "^TestRegression", "./..."]}
+  ]
+}

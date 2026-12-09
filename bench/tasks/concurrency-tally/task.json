@@ -1,0 +1,12 @@
+{
+  "id": "concurrency-tally",
+  "suite": "concurrency-correctness",
+  "prompt_file": "ISSUE.md",
+  "protected": ["tally_test.go", "go.mod", "nonnofactory.json", "ISSUE.md"],
+  "eval": [
+    {"id": "vet", "kind": "gate", "argv": ["go", "vet", "./..."]},
+    {"id": "all-tests", "kind": "gate", "argv": ["go", "test", "-count=3", "./..."]},
+    {"id": "target", "kind": "target", "argv": ["go", "test", "-count=1", "-run", "^TestHidden", "./..."]},
+    {"id": "regression", "kind": "regression", "argv": ["go", "test", "-count=1", "-run", "^TestRegression", "./..."]}
+  ]
+}
