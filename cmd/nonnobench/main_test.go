@@ -20,6 +20,17 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// need skips a test when a tool it runs is missing, as in the minimal
+// container in which CI attests pull requests.
+func need(t *testing.T, tools ...string) {
+	t.Helper()
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed", tool)
+		}
+	}
+}
+
 func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for p, body := range files {
@@ -42,6 +53,7 @@ func TestControlsEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds nonnofactory and runs go test many times")
 	}
+	need(t, "go", "git")
 	root := t.TempDir()
 	bin := filepath.Join(root, "nonnofactory")
 	if runtime.GOOS == "windows" {
@@ -133,6 +145,7 @@ func TestRelativeAgentScript(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs go test")
 	}
+	need(t, "go", "bash")
 	root := t.TempDir()
 	write(t, filepath.Join(root, "tasks", "tiny"), map[string]string{
 		"task.json": `{"id": "tiny", "suite": "bug-fixing", "prompt_file": "ISSUE.md", "protected": ["ISSUE.md"],
