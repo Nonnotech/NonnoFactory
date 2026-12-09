@@ -611,6 +611,8 @@ func (c *Config) scrub(s string) string {
 	home, _ := os.UserHomeDir()
 	pairs := [][2]string{{c.Work, "<work>"}, {os.TempDir(), "<tmp>"}, {home, "<home>"}}
 	for _, p := range pairs {
+		// macOS gives the temporary directory with a trailing slash.
+		p[0] = strings.TrimRight(p[0], `/\`)
 		if p[0] == "" {
 			continue
 		}
