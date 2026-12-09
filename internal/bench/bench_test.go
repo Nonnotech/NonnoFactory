@@ -257,6 +257,18 @@ func TestScrubRemovesMachinePaths(t *testing.T) {
 	}
 }
 
+// A panicking hidden test prints the absolute path of the evaluation copy;
+// the first control execution stored it in runs.jsonl.
+func TestStoredCheckOutputIsScrubbed(t *testing.T) {
+	c := &Config{Work: filepath.Join(os.TempDir(), "nonnobench-x")}
+	trace := "panic\n\t" + filepath.ToSlash(filepath.Join(os.TempDir(), "nonnobench-y", "eval", "eval-0016", "hidden_test.go")) + ":29"
+	r := Record{Eval: &Evaluation{Checks: []CheckOutcome{{ID: "target", Tail: trace}}}}
+	c.scrubRecord(&r)
+	if got := r.Eval.Checks[0].Tail; strings.Contains(got, filepath.ToSlash(os.TempDir())) || !strings.Contains(got, "<tmp>/nonnobench-y") {
+		t.Fatalf("tail not scrubbed: %q", got)
+	}
+}
+
 func TestReportIsComputedFromRecords(t *testing.T) {
 	yes := true
 	rs := []Record{

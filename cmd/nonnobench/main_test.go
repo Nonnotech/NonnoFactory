@@ -88,6 +88,19 @@ func TestControlsEndToEnd(t *testing.T) {
 			t.Errorf("report lacks %q", want)
 		}
 	}
+	// The null and tamper runs store the output of failed hidden checks. The
+	// panic case, where that output holds absolute paths, is covered by
+	// TestStoredCheckOutputIsScrubbed.
+	records, _ := os.ReadFile(filepath.Join(filepath.Dir(dirs[0]), "runs.jsonl"))
+	if !strings.Contains(string(records), `"tail":`) {
+		t.Fatal("expected stored output of failed checks")
+	}
+	tmp := os.TempDir()
+	for _, form := range []string{tmp, filepath.ToSlash(tmp), strings.ReplaceAll(tmp, `\`, `\\`), root} {
+		if strings.Contains(string(records), form) {
+			t.Fatalf("runs.jsonl contains the machine path %s", form)
+		}
+	}
 	manifest, _ := os.ReadFile(filepath.Join(filepath.Dir(dirs[0]), "manifest.json"))
 	m := string(manifest)
 	if strings.Contains(m, root) || strings.Contains(m, filepath.ToSlash(root)) || strings.Contains(m, strings.ReplaceAll(root, `\`, `\\`)) {

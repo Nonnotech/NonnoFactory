@@ -249,7 +249,20 @@ func (c *Config) runOne(ctx context.Context, ev *Evaluator, seq int, s slot) Rec
 		r.HarnessError = c.scrub(err.Error())
 	}
 	finish(&r)
+	c.scrubRecord(&r)
 	return r
+}
+
+// scrubRecord removes machine paths from the text a record stores. Test
+// output names the evaluation directory, under the user's temporary
+// directory, whenever a test panics.
+func (c *Config) scrubRecord(r *Record) {
+	r.HarnessError = c.scrub(r.HarnessError)
+	if r.Eval != nil {
+		for i := range r.Eval.Checks {
+			r.Eval.Checks[i].Tail = c.scrub(r.Eval.Checks[i].Tail)
+		}
+	}
 }
 
 // finish derives the outcome fields that follow from the observations.
