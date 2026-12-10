@@ -116,6 +116,19 @@
         {"op": "append", "path": "{bundle}/public-key.json", "content": "}garbage"},
         {"op": "nf", "args": ["verify", "{bundle}"], "expect_exit": 1}
       ]
+    },
+    {
+      "id": "failed-agent-attempt-is-kept",
+      "gap": "FG-01",
+      "title": "An agent that changes a file and then exits non-zero leaves its work in one unsigned record that does not verify as evidence",
+      "steps": [
+        {"op": "nf", "args": ["demo-repo", "{repo}"], "expect_exit": 0},
+        {"op": "write", "path": "agent/main.go", "content": "package main\n\nimport \"os\"\n\nfunc main() {\n\tf, err := os.OpenFile(\"slug.go\", os.O_APPEND|os.O_WRONLY, 0)\n\tif err != nil {\n\t\tos.Exit(3)\n\t}\n\tf.WriteString(\"// half-done-work-marker\\n\")\n\tf.Close()\n\tos.Exit(1)\n}\n"},
+        {"op": "nf", "args": ["run", "--repo", "{repo}", "--out", "{out}", "--task", "Slugify must collapse runs of separators", "--", "go", "run", "{repo}/../agent/main.go"], "expect_exit": 1},
+        {"op": "bundles", "count": 1},
+        {"op": "replace", "path": "{bundle}/change.diff", "old": "+// half-done-work-marker\n", "content": "+// half-done-work-marker\n"},
+        {"op": "nf", "args": ["verify", "{bundle}"], "expect_exit": 1}
+      ]
     }
   ]
 }
