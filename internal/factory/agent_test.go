@@ -2,9 +2,11 @@ package factory
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +38,16 @@ func agentMain(mode string) int {
 		os.WriteFile("slug_test.go", []byte("package slug\n"), 0o644)
 	case "fail":
 		return 7
+	case "work-then-fail":
+		// Most of a solution, then the agent dies (a spend limit, a crash).
+		appendTo("slug.go", "\n// half-done-work-marker\n")
+		appendTo("slug_test.go", "\n// outside the scope\n")
+		appendTo("slug.go", "\n// "+os.Getenv("FAKE_API_KEY")+"\n")
+		if keyFile := os.Getenv("FACTORY_HELPER_KEYFILE"); keyFile != "" {
+			key, _ := os.ReadFile(keyFile)
+			appendTo("slug.go", "\n// "+strings.TrimSpace(string(key))+"\n")
+		}
+		return 1
 	case "idle":
 	case "plant":
 		// Leave the bug in place and try to plant a test that always passes
@@ -190,6 +202,74 @@ func TestAgentThatCheatsOrFailsProducesNoEvidence(t *testing.T) {
 				t.Error("the error message leaks a credential")
 			}
 		})
+	}
+}
+
+// FG-01: an agent that changes files and then exits non-zero used to leave
+// nothing behind: no bundle, no log, no diff. Its attempt is now kept,
+// unsigned, beside where the bundle would have been, and is still not
+// evidence.
+func TestFailedAgentAttemptIsKeptButIsNotEvidence(t *testing.T) {
+	r, base, _ := newRepo(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := newKey(t)
+	seed := hex.EncodeToString(key.Seed())
+	keyFile := filepath.Join(t.TempDir(), "signing.key")
+	if err := os.WriteFile(keyFile, []byte(seed+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FACTORY_HELPER_AGENT", "work-then-fail")
+	t.Setenv("FACTORY_HELPER_KEYFILE", keyFile)
+	t.Setenv("FAKE_API_KEY", "super-secret-api-key-value")
+	common := commonFor(t, key)
+	res, err := RunAgent(context.Background(), RunOptions{
+		Common: common, Repo: r.dir, Base: base,
+		Task: "Slugify must collapse runs of separators", Agent: []string{exe},
+		PassEnv:      []string{"FACTORY_HELPER_AGENT", "FACTORY_HELPER_KEYFILE", "FAKE_API_KEY"},
+		AgentTimeout: 2 * time.Minute,
+	})
+	if err == nil || res != nil || !strings.Contains(err.Error(), "status 1") {
+		t.Fatalf("want an adapter error and no result, got %v (%v)", err, res)
+	}
+	entries, _ := os.ReadDir(common.OutDir)
+	if len(entries) != 1 || !entries[0].IsDir() || !strings.HasSuffix(entries[0].Name(), AttemptSuffix) {
+		t.Fatalf("want exactly one attempt directory in the output, got %v", entries)
+	}
+	dir := filepath.Join(common.OutDir, entries[0].Name())
+	if !strings.Contains(err.Error(), dir) {
+		t.Errorf("the error does not say where the attempt is: %v", err)
+	}
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	diff, log, readme := read("change.diff"), read("worker.log"), read("ATTEMPT.txt")
+	if !strings.Contains(diff, "+// half-done-work-marker") {
+		t.Errorf("the agent's work is not in the diff:\n%s", diff)
+	}
+	if !strings.Contains(readme, "NOT evidence") || !strings.Contains(readme, "slug_test.go (OUTSIDE SCOPE") ||
+		!strings.Contains(readme, "status 1") {
+		t.Errorf("ATTEMPT.txt does not say what this is:\n%s", readme)
+	}
+	if !strings.Contains(log, "task: Slugify") {
+		t.Errorf("the worker log is missing:\n%s", log)
+	}
+	for name, text := range map[string]string{"change.diff": diff, "worker.log": log, "ATTEMPT.txt": readme} {
+		for _, secret := range []string{seed, "super-secret-api-key-value", "host-token-that-must-not-be-passed"} {
+			if strings.Contains(text, secret) {
+				t.Errorf("%s contains %q", name, secret)
+			}
+		}
+	}
+	// Not a bundle: verification fails, so nothing can be applied from it.
+	if _, err := evidence.Verify(dir, evidence.Options{}); err == nil {
+		t.Error("an attempt directory must not verify as evidence")
 	}
 }
 

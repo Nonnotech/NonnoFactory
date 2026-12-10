@@ -44,6 +44,10 @@ Fixes for the findings of the
 
 ### Added
 
+- When the agent of `nonnofactory run` exits non-zero or times out, its
+  output and the changes it made are kept in `<run>.attempt/` in the output
+  directory, with credentials and host paths removed. The record is not
+  evidence: it is unsigned and unchecked, and `verify` rejects it.
 - `nonnofactory evolve`: measure whether a change to the tool itself is an
   improvement. Both revisions run through the same cases, read from a
   revision the candidate cannot change; the outcome goes to a signed,

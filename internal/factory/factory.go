@@ -445,14 +445,30 @@ func execute(ctx context.Context, j job, runID string) (*Result, error) {
 		fmt.Fprintf(j.Log, "worker    finished in %s\n", rep.duration.Round(time.Millisecond))
 	}
 	if proposeErr != nil {
+		kept := ""
+		if worker != nil && ctx.Err() == nil {
+			// The agent's work is not judged, but it is not thrown away either:
+			// a failed attempt can hold most of a solution and its cost.
+			redactAll := func(b []byte) []byte {
+				return storedLog(b, append(j.secrets(), workerSecrets...), [2]string{workerDir, "<workdir>"},
+					[2]string{workerRoot, "<worker>"}, [2]string{work, "<run>"})
+			}
+			dir, err := keepAttempt(j, runID, proposeErr, baseDir, baseFiles, workerDir, workerLog, redactAll)
+			if err != nil {
+				fmt.Fprintf(j.Log, "warning   the failed attempt could not be kept: %v\n", err)
+			} else {
+				kept = "\nthe agent's output and changes were kept, unsigned and unchecked, in " + dir
+				fmt.Fprintf(j.Log, "attempt   %s\n", dir)
+			}
+		}
 		if len(workerLog) > 0 {
 			tail := workerLog
 			if len(tail) > 2000 {
 				tail = tail[len(tail)-2000:]
 			}
-			return nil, fmt.Errorf("adapter: %w\n%s", proposeErr, tail)
+			return nil, fmt.Errorf("adapter: %w\n%s%s", proposeErr, tail, kept)
 		}
-		return nil, fmt.Errorf("adapter: %w", proposeErr)
+		return nil, fmt.Errorf("adapter: %w%s", proposeErr, kept)
 	}
 	// The worker ran with access to this machine. Make sure it left the base
 	// snapshot alone before anything is derived from it.
